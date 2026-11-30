@@ -44,7 +44,11 @@ const (
 // Target is one proxy to test. Exactly one of Proxy, Docker or Process must be set, and which one
 // decides how Mecone reaches, and whether it manages, the proxy.
 type Target struct {
-	Name      string     `yaml:"name"`
+	Name string `yaml:"name"`
+	// Label and Version are how reports present the target, such as "Nginx" and "1.30.8". Name
+	// stays the same from run to run, so it must not carry a version; these may.
+	Label     string     `yaml:"label,omitempty"`
+	Version   string     `yaml:"version,omitempty"`
 	Proxy     *Proxy     `yaml:"proxy,omitempty"`
 	Docker    *Docker    `yaml:"docker,omitempty"`
 	Process   *Process   `yaml:"process,omitempty"`
@@ -86,6 +90,15 @@ func (t *Target) Kind() Kind {
 	default:
 		return KindProxy
 	}
+}
+
+// TestedVersion is the version reports show for the target: the one the catalog states, or
+// failing that the image tag a docker target runs.
+func (t *Target) TestedVersion() string {
+	if t.Version != unset || t.Docker == nil {
+		return t.Version
+	}
+	return t.Docker.Tag
 }
 
 // Managed reports whether Mecone starts and stops the target.

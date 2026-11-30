@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/trickstercache/mecone/pkg/testdef"
@@ -76,6 +77,8 @@ type Result struct {
 	Messages    []string      `json:"messages,omitempty" yaml:"messages,omitempty"`
 	DurationMS  int64         `json:"duration_ms" yaml:"duration_ms"`
 	Steps       []Step        `json:"steps,omitempty" yaml:"steps,omitempty"`
+	// Def is a short digest of the test's definition, which changes when the test does.
+	Def string `json:"def,omitempty" yaml:"def,omitempty"`
 }
 
 // Key identifies a result across runs.
@@ -93,7 +96,14 @@ func (r Result) With(o Outcome, messages ...string) Result {
 // Run is everything learned about one target.
 type Run struct {
 	// Name is the catalog name of the target, empty when the target came from a flag.
-	Name      string    `json:"name,omitempty" yaml:"name,omitempty"`
+	Name string `json:"name,omitempty" yaml:"name,omitempty"`
+	// Label and Version are how reports present the target, such as "Nginx" and "1.30.8".
+	Label   string `json:"label,omitempty" yaml:"label,omitempty"`
+	Version string `json:"version,omitempty" yaml:"version,omitempty"`
+	// Image, Tag and Digest identify the container image a docker target ran.
+	Image     string    `json:"image,omitempty" yaml:"image,omitempty"`
+	Tag       string    `json:"tag,omitempty" yaml:"tag,omitempty"`
+	Digest    string    `json:"digest,omitempty" yaml:"digest,omitempty"`
 	Target    string    `json:"target" yaml:"target"`
 	Protocols []string  `json:"protocols" yaml:"protocols"`
 	Started   time.Time `json:"started" yaml:"started"`
@@ -107,11 +117,18 @@ type Run struct {
 type Report struct {
 	Tool     string    `json:"tool" yaml:"tool"`
 	Version  string    `json:"version" yaml:"version"`
+	Build    *Build    `json:"build,omitempty" yaml:"build,omitempty"`
 	Started  time.Time `json:"started" yaml:"started"`
 	Finished time.Time `json:"finished" yaml:"finished"`
+	// Title replaces the default report heading, and Introduction is Markdown printed under it.
+	Title        string `json:"title,omitempty" yaml:"title,omitempty"`
+	Introduction string `json:"introduction,omitempty" yaml:"introduction,omitempty"`
 	// Notice is a line about the run that reports print under their scores.
-	Notice string `json:"notice,omitempty" yaml:"notice,omitempty"`
-	Runs   []*Run `json:"runs" yaml:"runs"`
+	Notice   string    `json:"notice,omitempty" yaml:"notice,omitempty"`
+	Corpus   *Corpus   `json:"corpus,omitempty" yaml:"corpus,omitempty"`
+	Baseline *Baseline `json:"baseline,omitempty" yaml:"baseline,omitempty"`
+	Notes    []Note    `json:"notes,omitempty" yaml:"notes,omitempty"`
+	Runs     []*Run    `json:"runs" yaml:"runs"`
 }
 
 const yamlIndent = 2
@@ -161,12 +178,30 @@ func Read(rd io.Reader) (*Report, error) {
 	return r, nil
 }
 
-// ReadFile decodes a report from the JSON file at path.
+// ReadYAML decodes a report from YAML.
+func ReadYAML(rd io.Reader) (*Report, error) {
+	r := new(Report)
+	if err := yaml.NewDecoder(rd).Decode(r); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// ReadFile decodes a report from the file at path: YAML when its extension says so, JSON otherwise.
 func ReadFile(path string) (report *Report, err error) {
 	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
+	if IsYAMLPath(path) {
+		return ReadYAML(f)
+	}
 	return Read(f)
+}
+
+// IsYAMLPath reports whether path names a YAML file by its extension.
+func IsYAMLPath(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".yaml" || ext == ".yml"
 }

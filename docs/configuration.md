@@ -120,10 +120,22 @@ Each entry in `targets:` is one proxy.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `name` | yes | Unique in the catalog. Starts with a letter or digit, then letters, digits, `.`, `_` or `-`. It names the target in reports and in container names. |
+| `name` | yes | Unique in the catalog. Starts with a letter or digit, then letters, digits, `.`, `_` or `-`. It names the target in container names and identifies it from one run to the next. |
+| `label` | no | What reports call the target, such as `Nginx`. Without it they use `name`. |
+| `version` | no | The version reports show beside the label, such as `1.30.8`. A `docker:` target without it shows its image tag. |
 | `proxy:` / `docker:` / `process:` | exactly one | How Mecone reaches the proxy, and whether it manages its lifecycle |
 | `readiness:` | no | How Mecone decides the proxy is serving |
 | `settle:` | no | A pause after the proxy reports ready, before its tests start, such as `250ms` |
+
+**Keep versions out of `name`.** A report is compared with an earlier one by matching targets
+on `name`, so `nginx` can be followed from one release to the next and `nginx-1.30` cannot. Put
+the release in `version`, and in `docker.tag`. The one exception is a catalog whose whole purpose
+is to set several versions of one product side by side, where the version is what tells two
+targets apart.
+
+For a `docker:` target the results also record the image, the tag, and the digest docker resolved
+the tag to on the day, so a later run can tell whether a tag that did not change still names the
+same image.
 
 Which of the three blocks you use decides everything else:
 
@@ -418,6 +430,96 @@ separately — a target that could not be tested fails it outright:
 bin/mecone report -min-must 90 -baseline previous.json results.json
 ```
 
+`-baseline` reads JSON or YAML, by the file's extension, and `run` and `client` take it too.
+With a baseline, a report on more than one target gains a **Changes since** section: one line
+each on whether the tests, the client protocols and the product versions differ from the
+baseline, then a table with a row per target and a row per suite beneath it.
+
+```text
+| Target | Suite | Version | Score | Previous version | Previous score | Change | Change % |
+| Nginx  | -     | 1.30.8  | 70    | 1.30.4           | 70             | 0      | 0.0%     |
+|        | ranges| -       | 72    | -                | 72             | 0      | 0.0%     |
+```
+
+`Change` is the difference in score. `Change %` is that difference as a share of the previous
+score, and is `-` where the previous score is zero or absent. A target or suite the baseline does
+not have shows `new`. Both sides are scored when the report is rendered, by the same code, so a
+change in how scores are computed can never show up as a change in a product.
+
+## Report files
+
+A report file describes one *published* report: its title, the prose at its top, what it is
+compared against, and where it is written. It exists so that a published report is produced by a
+command and never edited by hand afterwards.
+
+```bash
+bin/mecone run -report-file soti/2026-q4-soti-part1.yaml       # test the catalog, write the report
+bin/mecone report -report-file soti/2026-q4-soti-part1.yaml    # render it again from saved results
+```
+
+```yaml
+title: State of the Industry Report - Q4 2026, part 1 - product updates
+catalog: ../catalogs/industry-wide/mecone.yaml
+
+output:
+  report: 2026-q4-soti-part1.md
+  data: data/2026-q4-part1.yaml
+
+corpus:
+  label: Q3 2026 tests
+  ref: 168ee3a
+
+baseline:
+  data: data/2026-q3.yaml
+  label: 2026 Q3
+  compares: versions
+
+introduction: |
+  Markdown paragraphs printed under the title.
+
+notes:
+  - tests: [storage-method-in-cache-key]
+    text: Printed in the report's notes, and beside this test wherever it is listed.
+  - targets: [squid]
+    text: Printed under this target's heading.
+```
+
+| Field | Meaning |
+|---|---|
+| `title` | Required. The report's heading |
+| `catalog` | The configuration file to test, as `-config` would name it |
+| `output.report`, `output.data`, `output.csv` | Where the Markdown, the full results and the request rows go, as `-md`, `-yaml` or `-json` (by extension) and `-csv` would. Missing directories are created |
+| `corpus.label` | A name for the set of tests, printed with the test count |
+| `corpus.ref` | The revision the suites were taken from, recorded for readers; it selects nothing |
+| `corpus.suites_dir` | Load the suites from this directory, as `-suites-dir` would |
+| `baseline.data` | Earlier results to compare against, as `-baseline` would name them |
+| `baseline.label` | What the comparison is called: "Changes since 2026 Q3" |
+| `baseline.compares` | `versions` or `tests`: the one thing meant to differ from the baseline. The report warns when the other differs as well |
+| `introduction` | Markdown printed under the title, above the scores |
+| `notes` | Remarks about named `tests`, `suites` or `targets` |
+
+Paths are relative to the report file. A flag given on the command line overrides the matching
+field, and the report file overrides the catalog's `suites_dir`.
+
+A note must name something; text about the report as a whole belongs in `introduction`. Where it
+is printed depends on what it names:
+
+| A note naming | Is printed |
+|---|---|
+| `tests` | In a Notes section near the top, and beside each of those tests in every list of findings or changed outcomes. The CSV rows of those tests carry it too |
+| `suites` | In the Notes section, and under each target's score table |
+| `targets` only | Under those targets' headings |
+| `targets` with `tests` or `suites` | Under those targets' headings, naming the tests or suites, and beside those tests or suites for those targets only. The heading copy matters: a note on a test that passed has no finding to sit beside |
+
+Every test, suite and target a note names must be part of the run. A run whose report file names
+something it does not contain stops before anything is tested, so a renamed test cannot leave its
+note behind unnoticed.
+
+Everything the report file supplies is stored in the results, along with a fingerprint of the
+tests that ran and the Go toolchain that built the binary. `mecone report` therefore reproduces
+the published report from the results alone, and applies a `-report-file` over them when the
+wording needs correcting after the run.
+
 ## The industry-wide catalog
 
 `catalogs/industry-wide/` holds a catalog of well-known open-source proxies, each pinned to a
@@ -429,8 +531,14 @@ make industry-test
 ```
 
 That writes a timestamped `report-<time>.yaml`, `report-<time>.csv` and `report-<time>.md` into
-`catalogs/industry-wide/reports/<YYYY-MM-DD-hhmmss>/`, where all three are gitignored. `make trickster-test` does the
-same for `catalogs/trickster-baseline/`, which tests the newest Trickster release alongside the one
-running on this machine; that catalog's own comments say how to set the local instance up. The point is an honest reading of
+`catalogs/industry-wide/reports/<YYYY-MM-DD-hhmmss>/`, where all three are gitignored.
+`make trickster-baseline-test` does the same for `catalogs/trickster-baseline/`, which tests the
+newest Trickster release alongside the one running on this machine; that catalog's own comments
+say how to set the local instance up. `make trickster-versions-test` does it for
+`catalogs/trickster-versions/`, which sets every Trickster 2.x release and `main` side by side.
+
+`make soti REPORT=<report file>` produces a published State of the Industry report from the same
+catalog and its report file, and `make soti-render REPORT=<report file>` renders one again from
+its saved results. The point is an honest reading of
 each proxy as configured there — the results depend heavily on those configurations, and a
 different configuration of the same proxy will score differently.

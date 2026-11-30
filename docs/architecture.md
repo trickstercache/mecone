@@ -157,6 +157,36 @@ combines them into a single weighted score:
 Reports come in Markdown, JSON, or the plain text score table that `run` and `client` print to
 stdout, and can list outcome changes against a baseline run.
 
+## Comparing reports
+
+A report compared with a baseline answers two questions: how did each score move, and why could
+it have moved. The first is the table of score changes, a row per target and per suite. The
+second is three lines above it, saying whether the tests, the client protocols and the product
+versions differ between the two runs. A comparison is only easy to read when one of those
+differs, which is why the published reports change one at a time: new product versions on the
+previous tests, then new tests on the same product versions.
+
+Three things recorded in every results file make those lines possible:
+
+- **Target identity.** Each run carries the catalog's `label` and `version` for its target, and
+  for a container the image, the tag, and the digest docker resolved the tag to. Two runs of an
+  unchanged tag whose digests differ are reported as such.
+- **A fingerprint of the tests.** Each result carries a short digest of its test's definition,
+  and the report one digest over all of them. The digest is taken from what a definition means,
+  with empty fields left out, so reformatting a suite file or adding an optional field to the
+  schema moves nothing, and changing an expectation does. A comparison can therefore count the
+  tests added, removed and changed without anyone keeping that list.
+- **The build.** The Go toolchain that compiled the binary and the Go version its module
+  declares, since both ends of every exchange are Go's HTTP implementation.
+
+Baseline runs are matched to targets by catalog name, so names stay the same from one report to
+the next and never carry a version. Scores on both sides are computed when the comparison is
+rendered, never read from a file.
+
+A published report's title, introduction and notes come from a report file (see
+[configuration.md](configuration.md#report-files)) and are stored in the results, so the
+rendered page can always be reproduced from the data.
+
 ## Testing a catalog of targets
 
 A configuration file (`-config`, see [configuration.md](configuration.md)) can name a catalog of
@@ -185,7 +215,7 @@ same time. The client reaches that origin's control plane directly on loopback, 
 the proxy under test.
 
 **Bounded concurrency.** Targets run concurrently, no more than `target_concurrency` at a time
-(default 8). Within a target, tests run at `-concurrency` as usual. Setting
+(default 10). Within a target, tests run at `-concurrency` as usual. Setting
 `target_concurrency: 1` trades wall time for quieter timings.
 
 **Catalog order, whatever the schedule.** Each target writes its run into its own slot in a slice
@@ -230,8 +260,8 @@ between runs.
 Mecone:
 
 ```text
-run_started,target,target_url,client_proto,origin_proto,suite,group,test,level,outcome,
-step,method,path,status,forwarded,conn_reused,ttfb_ms,total_ms,bytes,error
+run_started,target,target_url,client_proto,origin_proto,suite,group,test,refs,level,outcome,
+step,method,path,status,forwarded,conn_reused,ttfb_ms,total_ms,bytes,error,note
 ```
 
 A result that made no requests still gets one row, and so does a target that could not be tested
@@ -246,13 +276,13 @@ record as `-json`, as YAML.
 | `pkg/protocol` | Wire contract: paths, headers, `Script`, `Log`, date templates | stdlib |
 | `pkg/proto` | Protocol names, scheme rules, client transports | stdlib |
 | `pkg/testdef` | Definition schema, validation, conversion to a `Script` | protocol, proto |
-| `pkg/corpus` | Strict YAML loading, cross-test validation, selection | testdef |
+| `pkg/corpus` | Strict YAML loading, cross-test validation, selection, test fingerprints | testdef |
 | `pkg/origin` | Origin role | protocol, proto |
 | `pkg/check` | Expectations → failures → outcome | testdef, protocol, results |
 | `pkg/client` | Client role | check, protocol, proto, testdef, results |
 | `pkg/results` | Run record, JSON and YAML I/O | stdlib |
-| `pkg/report` | Weighted scores, reports, baseline diffs, CSV rows | results, testdef |
-| `pkg/config` | Configuration file: run defaults, origin settings, target catalog | proto, protocol, testdef |
+| `pkg/report` | Weighted scores, reports, baseline diffs, score changes, notes, CSV rows | results, testdef |
+| `pkg/config` | Configuration file: run defaults, origin settings, target catalog; report files | proto, protocol, results, testdef |
 | `pkg/target` | Starting and stopping proxies, interpolation, readiness | config, protocol |
 | `pkg/orchestrate` | A run per target: own origin, concurrency, error attribution | client, config, origin, results, target |
 | `pkg/cli` | Commands and flags | everything above |

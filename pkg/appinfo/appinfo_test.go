@@ -16,13 +16,17 @@
 
 package appinfo
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const (
-	unset       = ""
-	testVersion = "1.2.3"
-	testBuilt   = "2026-09-11"
-	testCommit  = "abc"
+	unset        = ""
+	testVersion  = "1.2.3"
+	testBuilt    = "2026-09-11"
+	testCommit   = "abc"
+	testModuleGo = "1.26.8"
 )
 
 func TestSetAndString(t *testing.T) {
@@ -39,5 +43,19 @@ func TestSetAndString(t *testing.T) {
 	Set(testVersion, testBuilt, testCommit)
 	if got, want := String(), "mecone 1.2.3 commit abc built 2026-09-11"; got != want {
 		t.Errorf("String() = %q, want %q", got, want)
+	}
+}
+
+func TestBuildFacts(t *testing.T) {
+	m := ModuleGo
+	t.Cleanup(func() { ModuleGo = m })
+	if !strings.HasPrefix(Toolchain(), "go") && !strings.HasPrefix(Toolchain(), "devel") {
+		t.Errorf("Toolchain() = %q", Toolchain())
+	}
+	ModuleGo = unset
+	SetModuleGo(testModuleGo)
+	SetModuleGo(unset)
+	if ModuleGo != testModuleGo {
+		t.Errorf("ModuleGo = %q, want %q", ModuleGo, testModuleGo)
 	}
 }

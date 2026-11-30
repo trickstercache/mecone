@@ -1,0 +1,284 @@
+# Every Trickster 2.x release, and main, measured side by side. Use it to see whether a release
+# gained or lost HTTP compliance against the ones before it.
+#
+# Each version runs twice: as a reverse proxy cache (rpc) and as a plain reverse proxy (rp).
+# Target names carry the version because here the version is what tells two targets apart; they
+# must not change between runs, since a baseline is matched to a target by name.
+#
+# Releases 2.0.0 through 2.0.4 configure their listener differently from later ones, so they use
+# the conf/trickster-legacy-*.yaml files. The two setups are otherwise the same.
+#
+# Rolling tags such as "2", "2.2" and "latest" are deliberately absent: with them a run would test
+# whatever the machine last pulled. Only main moves, and it is pulled fresh every run.
+
+run:
+  protocols: [h1]
+  concurrency: 8
+  timeout: 30s
+
+targets:
+  # reverse proxy cache
+  - name: trickster-2.0.0-rpc
+    label: Trickster (cache)
+    version: "2.0.0"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.0"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.1-rpc
+    label: Trickster (cache)
+    version: "2.0.1"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.1"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.2-rpc
+    label: Trickster (cache)
+    version: "2.0.2"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.2"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.3-rpc
+    label: Trickster (cache)
+    version: "2.0.3"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.3"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.4-rpc
+    label: Trickster (cache)
+    version: "2.0.4"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.4"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.5-rpc
+    label: Trickster (cache)
+    version: "2.0.5"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.5"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.1.0-rpc
+    label: Trickster (cache)
+    version: "2.1.0"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.1.0"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.2.0-rpc
+    label: Trickster (cache)
+    version: "2.2.0"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.2.0"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.2.1-rpc
+    label: Trickster (cache)
+    version: "2.2.1"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.2.1"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.2.2-rpc
+    label: Trickster (cache)
+    version: "2.2.2"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.2.2"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-main-rpc
+    label: Trickster (cache)
+    version: "main"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "main"
+      pull: always
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rpc.yaml
+          target: /etc/trickster/trickster.yaml
+
+  # reverse proxy, no cache
+  - name: trickster-2.0.0-rp
+    label: Trickster (proxy, no cache)
+    version: "2.0.0"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.0"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.1-rp
+    label: Trickster (proxy, no cache)
+    version: "2.0.1"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.1"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.2-rp
+    label: Trickster (proxy, no cache)
+    version: "2.0.2"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.2"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.3-rp
+    label: Trickster (proxy, no cache)
+    version: "2.0.3"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.3"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.4-rp
+    label: Trickster (proxy, no cache)
+    version: "2.0.4"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.4"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-legacy-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.0.5-rp
+    label: Trickster (proxy, no cache)
+    version: "2.0.5"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.0.5"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.1.0-rp
+    label: Trickster (proxy, no cache)
+    version: "2.1.0"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.1.0"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.2.0-rp
+    label: Trickster (proxy, no cache)
+    version: "2.2.0"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.2.0"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.2.1-rp
+    label: Trickster (proxy, no cache)
+    version: "2.2.1"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.2.1"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-2.2.2-rp
+    label: Trickster (proxy, no cache)
+    version: "2.2.2"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "2.2.2"
+      pull: missing
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rp.yaml
+          target: /etc/trickster/trickster.yaml
+
+  - name: trickster-main-rp
+    label: Trickster (proxy, no cache)
+    version: "main"
+    docker:
+      image: ghcr.io/trickstercache/trickster
+      tag: "main"
+      pull: always
+      args: ["-config", "/etc/trickster/trickster.yaml"]
+      files:
+        - source: conf/trickster-rp.yaml
+          target: /etc/trickster/trickster.yaml

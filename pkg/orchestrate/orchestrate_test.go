@@ -50,8 +50,13 @@ const (
 	catalogNotice = "these targets share an origin"
 
 	targetAlpha = "alpha"
-	targetBeta  = "beta"
-	targetGamma = "gamma"
+
+	targetLabel   = "Alpha Proxy"
+	targetVersion = "1.2.3"
+	targetImage   = "example/alpha"
+	targetTag     = "1.2.3-alpine"
+	targetBeta    = "beta"
+	targetGamma   = "gamma"
 
 	testOriginAddr = "127.0.0.1:5555"
 	testOriginPort = 5555
@@ -506,5 +511,27 @@ func TestRunCarriesTheCatalogNotice(t *testing.T) {
 	}
 	if got := runCatalog(t.Context(), t, cfg, &fakeExec{}).Notice; got != catalogNotice {
 		t.Errorf("notice = %q, want %q", got, catalogNotice)
+	}
+}
+
+func TestNewRunIdentifiesTheTarget(t *testing.T) {
+	docker := &config.Target{
+		Name: targetAlpha, Label: targetLabel, Version: targetVersion,
+		Docker: &config.Docker{Image: targetImage, Tag: targetTag},
+	}
+	run := newRun(docker)
+	if run.Name != targetAlpha || run.Label != targetLabel || run.Version != targetVersion {
+		t.Errorf("name = %q, label = %q, version = %q", run.Name, run.Label, run.Version)
+	}
+	if run.Image != targetImage || run.Tag != targetTag || run.Started.IsZero() {
+		t.Errorf("image = %q, tag = %q, started = %s", run.Image, run.Tag, run.Started)
+	}
+	// a target that names no version is shown by the tag it runs; one with no image has neither
+	docker.Version = unset
+	if got := newRun(docker).Version; got != targetTag {
+		t.Errorf("version = %q, want the tag %q", got, targetTag)
+	}
+	if run := newRun(&config.Target{Name: targetBeta, Proxy: &config.Proxy{}}); run.Image != unset || run.Version != unset {
+		t.Errorf("an unmanaged target was given an image or version: %+v", run)
 	}
 }

@@ -5,6 +5,7 @@ bin/*
 docs/todos/*
 
 .coverprofile
+.soti-corpus
 results*.json
 results*.csv
 **/reports/**/*.json

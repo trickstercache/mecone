@@ -50,11 +50,13 @@ const (
 	colTotal
 	colBytes
 	colError
+	colNote
 	colCount
 )
 
 const (
 	first     = 0
+	noteSep   = " | "
 	msDigits  = 3
 	floatBits = 64
 	fixedFmt  = 'f'
@@ -64,7 +66,7 @@ const (
 var csvHeader = []string{
 	"run_started", "target", "target_url", "client_proto", "origin_proto", "suite", "group",
 	"test", "refs", "level", "outcome", "step", "method", "path", "status", "forwarded", "conn_reused",
-	"ttfb_ms", "total_ms", "bytes", "error",
+	"ttfb_ms", "total_ms", "bytes", "error", "note",
 }
 
 // CSV writes one row per request step, so raw timings can be analyzed in a spreadsheet. Results
@@ -74,8 +76,9 @@ func CSV(w io.Writer, rep *results.Report) error {
 	if err := cw.Write(csvHeader); err != nil {
 		return err
 	}
+	ns := notes(rep.Notes)
 	for _, run := range rep.Runs {
-		if err := writeRunRows(cw, run); err != nil {
+		if err := writeRunRows(cw, run, ns); err != nil {
 			return err
 		}
 	}
@@ -83,7 +86,7 @@ func CSV(w io.Writer, rep *results.Report) error {
 	return cw.Error()
 }
 
-func writeRunRows(cw *csv.Writer, run *results.Run) error {
+func writeRunRows(cw *csv.Writer, run *results.Run, ns notes) error {
 	base := runRow(run)
 	if run.Error != "" {
 		if err := cw.Write(runErrorRow(base, run)); err != nil {
@@ -91,7 +94,10 @@ func writeRunRows(cw *csv.Writer, run *results.Run) error {
 		}
 	}
 	for _, r := range run.Results {
-		if err := writeResultRows(cw, base, r); err != nil {
+		// the note is the same for every step of a result, so it is looked up once per result
+		noted := slices.Clone(base)
+		noted[colNote] = strings.Join(ns.forTest(run.Name, r.ID), noteSep)
+		if err := writeResultRows(cw, noted, r); err != nil {
 			return err
 		}
 	}

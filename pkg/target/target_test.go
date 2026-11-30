@@ -34,18 +34,21 @@ import (
 )
 
 const (
-	testName     = "proxy-one"
-	testHost     = "127.0.0.1"
-	testPort     = 18080
-	originHost   = "origin.test"
-	originPort   = 9000
-	testWorkDir  = "/tmp/work"
-	testFilePerm = 0o600
-	testBaseURL  = "http://127.0.0.1:18080"
-	testPID      = 4242
-	imageNginx   = "nginx"
-	networkLab   = "lab"
-	readyAfter   = 3
+	testName       = "proxy-one"
+	imageTag       = "1.30.8"
+	registryDigest = "sha256:8eb04fe3b385"
+	localImageID   = "sha256:0123456789ab"
+	testHost       = "127.0.0.1"
+	testPort       = 18080
+	originHost     = "origin.test"
+	originPort     = 9000
+	testWorkDir    = "/tmp/work"
+	testFilePerm   = 0o600
+	testBaseURL    = "http://127.0.0.1:18080"
+	testPID        = 4242
+	imageNginx     = "nginx"
+	networkLab     = "lab"
+	readyAfter     = 3
 
 	first   = 0
 	second  = 1

@@ -23,6 +23,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/trickstercache/mecone/pkg/config"
 	"github.com/trickstercache/mecone/pkg/protocol"
@@ -41,6 +42,9 @@ const (
 	nameIDLength = 8
 	linuxGOOS    = "linux"
 	colon        = ":"
+
+	digestFormat = "{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}"
+	digestSep    = "@"
 )
 
 // NetworkMode is the network a target's container joins, resolving the default for this machine.
@@ -94,7 +98,23 @@ func startDocker(ctx context.Context, t *config.Target, v Vars, x Exec) (*Instan
 		BaseURL: dockerURL(t.Docker, v, name),
 		logs:    func(ctx context.Context) string { return dockerLogs(ctx, x, name) },
 		stop:    func(ctx context.Context) error { return stopContainer(ctx, x, name, cleanup) },
+		digest:  func(ctx context.Context) string { return imageDigest(ctx, x, t.Docker.Ref()) },
 	}, nil
+}
+
+// imageDigest names the image a reference resolved to on this machine: the registry digest when
+// the image was pulled, otherwise its local ID.
+func imageDigest(ctx context.Context, x Exec, ref string) string {
+	out, err := x.Output(ctx, Command{Path: dockerBin, Args: []string{"image", "inspect", "--format", digestFormat, ref}})
+	if err != nil {
+		return unset
+	}
+	// a registry digest is written repository@digest; only the digest identifies the content
+	_, digest, found := strings.Cut(string(bytes.TrimSpace(out)), digestSep)
+	if !found {
+		return string(bytes.TrimSpace(out))
+	}
+	return digest
 }
 
 func stopContainer(ctx context.Context, x Exec, name string, cleanup func()) error {

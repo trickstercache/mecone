@@ -19,8 +19,10 @@ BUILD_SUBDIR         := bin
 BUILD_TIME           := $(shell date -u +%FT%T%z)
 GIT_LATEST_COMMIT_ID ?= $(shell git rev-parse HEAD 2>/dev/null)
 TAGVER               ?= $(shell git describe --tags --dirty --always 2>/dev/null)
+GO_MOD_VERSION       ?= $(shell $(GO) list -m -f '{{.GoVersion}}' 2>/dev/null)
+SOTI_CORPUS_DIR      ?= .soti-corpus
 CGO_ENABLED          ?= 0
-LDFLAGS               = -ldflags "-extldflags '-static' -w -s -X main.applicationBuildTime=$(BUILD_TIME) -X main.applicationGitCommitID=$(GIT_LATEST_COMMIT_ID) -X main.applicationVersion=$(TAGVER)"
+LDFLAGS               = -ldflags "-extldflags '-static' -w -s -X main.applicationBuildTime=$(BUILD_TIME) -X main.applicationGitCommitID=$(GIT_LATEST_COMMIT_ID) -X main.applicationVersion=$(TAGVER) -X main.applicationModuleGo=$(GO_MOD_VERSION)"
 GO_TEST_FLAGS        ?= -coverprofile=.coverprofile
 LINT_FLAGS           ?=
 
@@ -88,7 +90,7 @@ define reportPaths
 	ts=$${now:2}; \
 	dir=$${now:0:4}-$${now:4:2}-$${now:6:2}-$${now:8:6}; \
 	mkdir -p catalogs/$(1)/reports/$$dir; \
-	$(GO) run $(MECONE_MAIN) run -config catalogs/$(1)/mecone.yaml \
+	$(GO) run $(LDFLAGS) $(MECONE_MAIN) run -config catalogs/$(1)/mecone.yaml \
 		-$(2) catalogs/$(1)/reports/$$dir/report-$$ts.$(2) \
 		-csv catalogs/$(1)/reports/$$dir/report-$$ts.csv \
 		-md catalogs/$(1)/reports/$$dir/report-$$ts.md
@@ -114,6 +116,40 @@ trickster-baseline-test:
 .PHONY: trickster-dev-test
 trickster-dev-test:
 	@$(call reportPaths,trickster-dev,json)
+
+# Tests every Trickster 2.x release and main side by side, as a cache and as a plain proxy,
+# writing a JSON, CSV and Markdown report per run.
+.PHONY: trickster-versions-test
+trickster-versions-test:
+	@$(call reportPaths,trickster-versions,json)
+
+# Produces a published report from its report file: `make soti REPORT=soti/2026-q4-soti-part1.yaml`.
+# The report file names the catalog to test, the baseline to compare against, the prose to print
+# and the files to write. CORPUS_REF=<commit> runs the suites as they were at that commit instead
+# of the built-in ones, which is how an earlier report's tests are run again.
+.PHONY: soti
+soti:
+	@test -n "$(REPORT)" || { echo "usage: make soti REPORT=<report file> [CORPUS_REF=<commit>]"; exit 2; }
+ifneq ($(CORPUS_REF),)
+	@$(MAKE) --no-print-directory soti-corpus REF=$(CORPUS_REF) OUT=$(SOTI_CORPUS_DIR)/$(CORPUS_REF)
+	@$(GO) run $(LDFLAGS) $(MECONE_MAIN) run -report-file $(REPORT) -suites-dir $(SOTI_CORPUS_DIR)/$(CORPUS_REF)/suites
+else
+	@$(GO) run $(LDFLAGS) $(MECONE_MAIN) run -report-file $(REPORT)
+endif
+
+# Renders a published report again from its saved results, without testing anything:
+# `make soti-render REPORT=soti/2026-q4-soti-part1.yaml`. Use it after editing the report file.
+.PHONY: soti-render
+soti-render:
+	@test -n "$(REPORT)" || { echo "usage: make soti-render REPORT=<report file>"; exit 2; }
+	@$(GO) run $(LDFLAGS) $(MECONE_MAIN) report -report-file $(REPORT) > /dev/null
+
+# Exports the suites as they were at a commit into OUT/suites, reading the repository only. The
+# export is kept, in a directory git ignores, so running an old corpus again costs nothing.
+.PHONY: soti-corpus
+soti-corpus:
+	@test -n "$(REF)" -a -n "$(OUT)" || { echo "usage: make soti-corpus REF=<commit> OUT=<directory>"; exit 2; }
+	@mkdir -p $(OUT) && git archive $(REF) suites | tar -x -C $(OUT)
 
 .PHONY: clean
 clean:

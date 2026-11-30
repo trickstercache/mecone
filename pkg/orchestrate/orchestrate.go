@@ -82,7 +82,7 @@ func Run(ctx context.Context, o Options) (*results.Report, error) {
 }
 
 func (o Options) one(ctx context.Context, t *config.Target, sem chan struct{}) *results.Run {
-	run := &results.Run{Name: t.Name, Started: time.Now().UTC()}
+	run := newRun(t)
 	select {
 	case sem <- struct{}{}:
 	case <-ctx.Done():
@@ -97,6 +97,16 @@ func (o Options) one(ctx context.Context, t *config.Target, sem chan struct{}) *
 	}
 	run.Finished = time.Now().UTC()
 	o.report(t.Name + ": done testing")
+	return run
+}
+
+// newRun starts a target's record with what the catalog says about it, so a target that never
+// starts is still identified in the report.
+func newRun(t *config.Target) *results.Run {
+	run := &results.Run{Name: t.Name, Label: t.Label, Version: t.TestedVersion(), Started: time.Now().UTC()}
+	if t.Docker != nil {
+		run.Image, run.Tag = t.Docker.Image, t.Docker.Tag
+	}
 	return run
 }
 
@@ -124,6 +134,7 @@ func (o Options) test(ctx context.Context, t *config.Target, run *results.Run) e
 		return err
 	}
 	defer o.stop(ctx, t, inst)
+	run.Digest = inst.Digest(ctx)
 	if err := o.await(ctx, t, inst, v); err != nil {
 		return err
 	}

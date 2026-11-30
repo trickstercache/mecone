@@ -8,12 +8,20 @@ run:
   concurrency: 8
   timeout: 30s
 
+notice: >-
+  For a fair baseline, all targets are tested with default settings (beyond configuring listener
+  ports). Config tuning may improve or worsen a target's score compared to its baseline configs.
+
+# A target's name identifies it from one report to the next, so it never carries a version; label
+# and version are what reports print.
 targets:
   # nginx stable branch on alpine; 1.30.x is the current stable series, 1.31.x is mainline
   - name: nginx
+    label: Nginx
+    version: "1.30.8"
     docker:
       image: nginx
-      tag: "1.30.4-alpine"
+      tag: "1.30.8-alpine"
       pull: missing
       files:
         - source: conf/nginx.conf
@@ -21,9 +29,11 @@ targets:
 
   # HAProxy 3.4 is the branch the image tags as lts; alpine keeps the image small
   - name: haproxy
+    label: HAProxy
+    version: "3.4.8"
     docker:
       image: haproxy
-      tag: "3.4.4-alpine"
+      tag: "3.4.8-alpine"
       pull: missing
       files:
         - source: conf/haproxy.cfg
@@ -31,9 +41,11 @@ targets:
 
   # newest Traefik v3 release; v3 is the current major line
   - name: traefik
+    label: Traefik
+    version: "3.8.0"
     docker:
       image: traefik
-      tag: "v3.7.13"
+      tag: "v3.8.0"
       pull: missing
       files:
         - source: conf/traefik.yaml
@@ -43,9 +55,11 @@ targets:
 
   # newest tagged Envoy release; the -latest suffix tracks a minor, so the patch is pinned instead
   - name: envoy
+    label: Envoy
+    version: "1.40.2"
     docker:
       image: envoyproxy/envoy
-      tag: "v1.39.1"
+      tag: "v1.40.2"
       pull: missing
       files:
         - source: conf/envoy.yaml
@@ -53,20 +67,25 @@ targets:
 
   # newest Varnish release; the official image takes its listen port from the environment
   - name: varnish
+    label: Varnish
+    version: "9.1.0"
     docker:
       image: varnish
-      tag: "9.0.3"
+      tag: "9.1.0"
       pull: missing
       env: ["VARNISH_HTTP_PORT=${LISTEN_PORT}"]
       files:
         - source: conf/varnish.vcl
           target: /etc/varnish/default.vcl
 
-  # Canonical's squid image; the tag names squid's version and the Ubuntu release it sits on
+  # Canonical's squid image; the tag names squid's version and the Ubuntu release it sits on.
+  # It packages Squid 7.2, which trails the Squid project's own releases.
   - name: squid
+    label: Squid
+    version: "7.2"
     docker:
       image: ubuntu/squid
-      tag: "6.6-24.04_edge"
+      tag: "7.2-26.04_stable"
       pull: missing
       files:
         - source: conf/squid.conf
@@ -74,9 +93,11 @@ targets:
 
   # newest Apache Traffic Server release, from the project's own image
   - name: trafficserver
+    label: Apache Traffic Server
+    version: "10.2.1"
     docker:
       image: trafficserver/trafficserver
-      tag: "10.2.0"
+      tag: "10.2.1"
       pull: missing
       files:
         - source: conf/trafficserver-records.yaml
@@ -84,11 +105,14 @@ targets:
         - source: conf/trafficserver-remap.config
           target: /opt/etc/trafficserver/remap.config
 
-  # newest Trickster 2.0 patch release
+  # newest Trickster release, pinned exactly: the rolling "2" tag would re-test whatever a machine
+  # pulled last
   - name: trickster-rp
+    label: Trickster (proxy, no cache)
+    version: "2.2.2"
     docker:
       image: ghcr.io/trickstercache/trickster
-      tag: "2"
+      tag: "2.2.2"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
@@ -96,9 +120,11 @@ targets:
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-rpc
+    label: Trickster (cache)
+    version: "2.2.2"
     docker:
       image: ghcr.io/trickstercache/trickster
-      tag: "2"
+      tag: "2.2.2"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:

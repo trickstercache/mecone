@@ -16,7 +16,14 @@ make industry-test
 
 ### State of the Industry Reports
 
-We will run and publish quarterly 'State of the Industry' reports to this space, using the `industry-test` catalog. As Mecone evolves to include more exhaustive test cases, scores will change over time. For verification, run this report locally with `make industry-wide` and the results will be published to `catalogs/industry-wide/reports`.
+We run and publish quarterly 'State of the Industry' reports to this space, using the `industry-wide` catalog. For verification, run the catalog locally with `make industry-test`; the results are written to `catalogs/industry-wide/reports`.
+
+As Mecone gains tests, scores move for a reason that has nothing to do with the products. So a quarter in which both the products and the tests changed is published as two reports, each changing one thing:
+
+1. **Part 1** tests the newest release of each product with the previous report's tests, and is compared with the previous report. Every change in it comes from a product.
+2. **Part 2** tests those same releases with the new tests, and is compared with part 1. Every change in it comes from the tests. Part 2 is what the next quarter is compared against.
+
+Each report is produced by `make soti REPORT=<report file>` from a small report file in `soti/` that holds its title, introduction and notes, and its results are kept in `soti/data/`.
 
 * [2026 Q3 State of the Industry Report](./soti/2026-q3-soti.md)
 
@@ -49,7 +56,7 @@ Each test gets its own ID, and therefore its own URLs, so tests never interfere 
 - **A realistic origin.** By default the origin answers conditional requests with `304` as RFC 9110 prescribes, and can serve byte ranges (`206` and `416`). It can also send 1xx interim responses and trailers, delay a response, or drop the connection.
 - **Scored by requirement level.** Each test is tagged `must`, `should`, `may` or `info` after RFC 2119. Mecone reports a pass rate per level and a weighted score, per suite and overall.
 - **Declarative tests.** Tests are short YAML files, validated strictly when they load and embedded in the binary. You can load your own with `-suites-dir`.
-- **Built for CI.** A run prints only a score table per target; the per-test findings go to the JSON, YAML, CSV and Markdown files you name. You can compare a run against a baseline and set a minimum `must` pass rate as a CI gate.
+- **Built for CI.** A run prints only a score table per target; the per-test findings go to the JSON, YAML, CSV and Markdown files you name. You can compare a run against a baseline, see how every target's and suite's score changed, and set a minimum `must` pass rate as a CI gate.
 
 ## Quick start
 
@@ -116,7 +123,9 @@ A configuration file with no targets only supplies defaults for the flags, and a
 
 `catalogs/selftest/` points the client at Mecone's own origin, so the "proxy" under test is the origin itself. It measures no proxy; it exercises the harness end to end and pins what the suites do with no intermediary in the path. `make selftest` runs it.
 
-`catalogs/trickster-baseline/` measures Trickster against itself: the newest release in docker, and whatever Trickster is running on this machine. `make trickster-test` runs it the same way. The local instance is not started or configured by Mecone, so the catalog file says what it expects of it.
+`catalogs/trickster-baseline/` measures Trickster against itself: the newest release in docker, and whatever Trickster is running on this machine. `make trickster-baseline-test` runs it the same way. The local instance is not started or configured by Mecone, so the catalog file says what it expects of it.
+
+`catalogs/trickster-versions/` sets every Trickster 2.x release and `main` side by side, each as a cache and as a plain proxy, to show whether a release gained or lost compliance against the ones before it. `make trickster-versions-test` runs it.
 
 ### Timings and CSV output
 
@@ -163,7 +172,7 @@ bin/mecone report -baseline previous.json -md report.md results.json
 | `mecone client` | Run tests through the proxy under test against a remote origin, or a `-config` catalog |
 | `mecone run` | Run an origin and the client together in one process, or a `-config` catalog |
 | `mecone list` | List the available tests, filtered by suite, ID pattern or level |
-| `mecone report` | Score a results file, compare it to a baseline, enforce `-min-must` |
+| `mecone report` | Score a results file, compare it to a baseline, enforce `-min-must`, render a published report from its report file |
 | `mecone version` | Print version information |
 
 Run `mecone <command> -h` for each command's flags.

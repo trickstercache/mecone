@@ -147,8 +147,9 @@ type Instance struct {
 	// BaseURL is where the client sends test traffic.
 	BaseURL string
 
-	logs func(context.Context) string
-	stop func(context.Context) error
+	logs   func(context.Context) string
+	stop   func(context.Context) error
+	digest func(context.Context) string
 }
 
 // Stop shuts a managed target down; it does nothing for an endpoint Mecone does not manage.
@@ -165,6 +166,14 @@ func (i *Instance) Logs(ctx context.Context) string {
 		return unset
 	}
 	return i.logs(ctx)
+}
+
+// Digest identifies the exact image a container target is running, or "" when that is unknown.
+func (i *Instance) Digest(ctx context.Context) string {
+	if i.digest == nil {
+		return unset
+	}
+	return i.digest(ctx)
 }
 
 // Start brings the target up and returns once its container or process is running. Use WaitReady

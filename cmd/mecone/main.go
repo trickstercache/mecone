@@ -32,10 +32,12 @@ var (
 	applicationGitCommitID string
 	applicationBuildTime   string
 	applicationVersion     string
+	applicationModuleGo    string
 )
 
 func main() {
 	appinfo.Set(applicationVersion, applicationBuildTime, applicationGitCommitID)
+	appinfo.SetModuleGo(applicationModuleGo)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()

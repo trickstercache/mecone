@@ -185,3 +185,35 @@ func TestStopDockerFailure(t *testing.T) {
 		t.Errorf("logs after a failure = %q", logs)
 	}
 }
+
+func TestInstanceDigest(t *testing.T) {
+	tg := dockerTarget(&config.Docker{Image: imageNginx, Tag: imageTag, Network: config.NetworkHost})
+	cases := map[string]string{
+		"nginx@" + registryDigest + "\n": registryDigest,
+		localImageID + "\n":              localImageID,
+	}
+	for out, want := range cases {
+		x := &fakeExec{out: []byte(out)}
+		inst, err := Start(t.Context(), tg, testVars(), x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inst.Digest(t.Context()); got != want {
+			t.Errorf("digest of %q = %q, want %q", out, got, want)
+		}
+		inspect := x.seen()[len(x.seen())-fromEnd]
+		if !slices.Equal(inspect.Args, []string{"image", "inspect", "--format", digestFormat, imageNginx + colon + imageTag}) {
+			t.Errorf("inspect command = %v", inspect.Args)
+		}
+	}
+}
+
+func TestInstanceDigestUnknown(t *testing.T) {
+	if got := imageDigest(t.Context(), &fakeExec{err: errors.New("no such image")}, imageNginx); got != unset {
+		t.Errorf("digest of an image docker cannot inspect = %q", got)
+	}
+	// an endpoint Mecone does not manage runs no image it could name
+	if got := new(Instance).Digest(t.Context()); got != unset {
+		t.Errorf("digest of an unmanaged target = %q", got)
+	}
+}

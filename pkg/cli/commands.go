@@ -17,6 +17,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/trickstercache/mecone/pkg/appinfo"
 	"github.com/trickstercache/mecone/pkg/client"
+	"github.com/trickstercache/mecone/pkg/config"
 	"github.com/trickstercache/mecone/pkg/corpus"
 	"github.com/trickstercache/mecone/pkg/origin"
 	"github.com/trickstercache/mecone/pkg/proto"
@@ -55,6 +57,7 @@ const (
 	defaultTimeout     = 30 * time.Second
 	noMinMust          = 0.0
 	filePerm           = 0o600
+	dirPerm            = 0o750
 )
 
 const (
@@ -71,6 +74,7 @@ const (
 )
 
 const (
+	flagBaseline    = "baseline"
 	flagConfig      = "config"
 	flagConcurrency = "concurrency"
 	flagCSV         = "csv"
@@ -80,6 +84,7 @@ const (
 	flagLevels      = "levels"
 	flagMarkdown    = "md"
 	flagProto       = "proto"
+	flagReportFile  = "report-file"
 	flagSuites      = "suites"
 	flagSuitesDir   = "suites-dir"
 	flagTests       = "tests"
@@ -89,7 +94,11 @@ const (
 
 const (
 	listHeader  = "ID\tLEVEL\tSUITE\tTITLE\n"
-	reportUsage = "usage: mecone report [flags] results.json\n"
+	reportUsage = "usage: mecone report [flags] results.json\n" +
+		"       mecone report -report-file report.yaml [flags] [results.json]\n"
+
+	baselineUsage   = "an earlier results file, JSON or YAML, to compare against"
+	reportFileUsage = "report file supplying a published report's title, introduction, notes, baseline and output paths"
 )
 
 type selectFlags struct {
@@ -149,6 +158,9 @@ type clientFlags struct {
 	mdPath      string
 	format      string
 	notice      string
+	baseline    string
+	reportFile  string
+	report      *config.ReportFile
 	concurrency int
 	timeout     time.Duration
 	insecure    bool
@@ -165,6 +177,8 @@ func (c *clientFlags) register(flags *flag.FlagSet) {
 	flags.StringVar(&c.csvPath, flagCSV, unset, "write one row per request, with timings, to this CSV file")
 	flags.StringVar(&c.mdPath, flagMarkdown, unset, "write the Markdown report to this file")
 	flags.StringVar(&c.format, flagFormat, formatText, "summary written to stdout: text, md or json")
+	flags.StringVar(&c.baseline, flagBaseline, unset, baselineUsage)
+	flags.StringVar(&c.reportFile, flagReportFile, unset, reportFileUsage)
 	flags.IntVar(&c.concurrency, flagConcurrency, defaultConcurrency, "number of tests to run at once")
 	flags.DurationVar(&c.timeout, flagTimeout, defaultTimeout, "timeout for each request")
 	flags.BoolVar(&c.insecure, flagInsecure, false, "skip TLS certificate verification of the proxy under test")
@@ -186,15 +200,18 @@ func (c *clientFlags) runner(target, control string) (*client.Runner, error) {
 }
 
 func (c *clientFlags) output(w io.Writer, rep *results.Report) error {
-	if err := writeFiles(
-		outputFile{c.jsonPath, rep.Write},
-		outputFile{c.yamlPath, rep.WriteYAML},
-		csvOutput(c.csvPath, rep),
-		markdownOutput(c.mdPath, rep, nil),
-	); err != nil {
+	// the results are written before the baseline is read, so a bad baseline path cannot lose a run
+	if err := writeFiles(outputFile{c.jsonPath, rep.Write}, outputFile{c.yamlPath, rep.WriteYAML}, csvOutput(c.csvPath, rep)); err != nil {
 		return err
 	}
-	return render(w, c.format, rep, nil)
+	base, err := readBaseline(c.baseline)
+	if err != nil {
+		return err
+	}
+	if err := writeFiles(markdownOutput(c.mdPath, rep, base)); err != nil {
+		return err
+	}
+	return render(w, c.format, rep, base)
 }
 
 // outputFile is one optional file the command writes; an empty path means it was not asked for.
@@ -253,15 +270,17 @@ func (o *originFlags) options() origin.Options {
 }
 
 type reportFlags struct {
-	baseline string
-	format   string
-	csvPath  string
-	mdPath   string
-	minMust  float64
+	baseline   string
+	format     string
+	csvPath    string
+	mdPath     string
+	reportFile string
+	minMust    float64
 }
 
 func (r *reportFlags) register(flags *flag.FlagSet) {
-	flags.StringVar(&r.baseline, "baseline", unset, "an earlier results file to compare against")
+	flags.StringVar(&r.baseline, flagBaseline, unset, baselineUsage)
+	flags.StringVar(&r.reportFile, flagReportFile, unset, reportFileUsage)
 	flags.StringVar(&r.format, flagFormat, formatMarkdown, "output written to stdout: md, json or text")
 	flags.StringVar(&r.csvPath, flagCSV, unset, "also write one row per request, with timings, to this CSV file")
 	flags.StringVar(&r.mdPath, flagMarkdown, unset, "also write the Markdown report to this file")
@@ -373,6 +392,9 @@ func execClient(ctx context.Context, cf *clientFlags, target, control string, e 
 	if err != nil {
 		return err
 	}
+	if err := cf.checkScope(tests, nil); err != nil {
+		return err
+	}
 	r, err := cf.runner(target, control)
 	if err != nil {
 		return err
@@ -389,6 +411,9 @@ func execClient(ctx context.Context, cf *clientFlags, target, control string, e 
 		Finished: time.Now().UTC(),
 		Notice:   cf.notice,
 		Runs:     []*results.Run{run},
+	}
+	if err := cf.describe(rep, tests); err != nil {
+		return err
 	}
 	return cf.output(e.stdout, rep)
 }
@@ -444,11 +469,38 @@ func runReport(_ context.Context, args []string, e *env) error {
 	if err := parse(flags, args); err != nil {
 		return firstError(usageErr, err)
 	}
-	if flags.NArg() != reportArgCount {
+	rep, err := loadReportFile(rf.reportFile)
+	if err != nil {
+		return err
+	}
+	path := resultsPath(flags, rep)
+	if path == unset || flags.NArg() > reportArgCount {
 		flags.Usage()
 		return firstError(usageErr, errUsage)
 	}
-	return execReport(e.stdout, &rf, flags.Arg(resultsFileArg))
+	rf.adopt(rep)
+	return execReport(e.stdout, &rf, rep, path)
+}
+
+// resultsPath is the results file to render: the one named on the command line, or failing that
+// the one the report file says it writes.
+func resultsPath(flags *flag.FlagSet, rep *config.ReportFile) string {
+	if flags.NArg() > none {
+		return flags.Arg(resultsFileArg)
+	}
+	if rep == nil {
+		return unset
+	}
+	return rep.Path(rep.Output.Data)
+}
+
+// adopt takes the baseline and Markdown path from the report file where no flag gave one.
+func (r *reportFlags) adopt(rep *config.ReportFile) {
+	if rep == nil {
+		return
+	}
+	r.baseline = cmp.Or(r.baseline, rep.Path(rep.Baseline.Data))
+	r.mdPath = cmp.Or(r.mdPath, rep.Path(rep.Output.Report))
 }
 
 func printUsage(flags *flag.FlagSet, line string) error {
@@ -468,12 +520,15 @@ func firstError(errs ...error) error {
 	return nil
 }
 
-func execReport(w io.Writer, rf *reportFlags, path string) error {
+func execReport(w io.Writer, rf *reportFlags, file *config.ReportFile, path string) error {
 	if err := checkFormat(rf.format); err != nil {
 		return err
 	}
 	rep, err := results.ReadFile(path)
 	if err != nil {
+		return err
+	}
+	if err := redescribe(rep, file); err != nil {
 		return err
 	}
 	base, err := readBaseline(rf.baseline)
