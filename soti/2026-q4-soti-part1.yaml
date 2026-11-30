@@ -32,10 +32,11 @@ introduction: |
   The table of changes lists each product, then each of its suites. "Change" is the difference in
   score, in points. "Change %" is that difference as a share of the Q3 score.
 
-  Six of the nine targets gave identical outcomes in seven runs of this configuration. Envoy,
-  Varnish and Squid did not, and their scores moved by up to three points between identical
-  runs. The notes on those three say which tests vary and why. A change of that size for one of
-  them, in this report or against Q3, is not evidence that the product changed.
+  This configuration was run eight times, and the run reported here is the last of them. Six of
+  the nine targets gave identical outcomes every time they were tested. Envoy, Varnish and Squid
+  did not, and their scores moved by up to three points between identical runs. The notes on
+  those three say which tests vary and why. A change of that size for one of them, in this
+  report or against Q3, is not evidence that the product changed.
 
 notes:
   - tests: [storage-method-in-cache-key]
@@ -53,8 +54,8 @@ notes:
     text: >-
       This outcome varies from run to run. Squid names itself in Cache-Status by its host name,
       unquoted, which is a valid identifier only when the name starts with a letter. Each run's
-      container gets a random host name, so the test passed in 4 of 7 runs of this configuration,
-      as it did in Q3. Squid's score was 93 when it passed and 92 when it failed.
+      container gets a random host name, so the test passed in 5 of 8 runs of this configuration,
+      this one included, as it did in Q3. Squid's score was 93 when it passed and 92 when it failed.
   - targets: [varnish]
     tests: [freshness-must-revalidate-when-stale, freshness-s-maxage-overrides-max-age]
     text: >-
@@ -62,13 +63,13 @@ notes:
       stale response and revalidates in the background. The test checks only that the origin was
       contacted, which it sees or misses depending on whether the background request arrives
       first. A separate probe that checks the response itself found Varnish serving the stale
-      response every time. Varnish's score ranged from 72 to 75 across seven runs. The test is
+      response every time. Varnish's score ranged from 72 to 75 across eight runs. The test is
       corrected in part 2.
   - targets: [envoy]
     text: >-
       Envoy's outcomes vary from run to run. In every run, this one and Q3 included, Envoy left
       two requests unanswered until the client gave up after 30 seconds. Which tests those
-      requests belong to changes each time: eleven different tests were affected across seven
+      requests belong to changes each time: thirteen different tests were affected across eight
       runs of this configuration, and the score ranged from 83 to 85. A failure or an
       inconclusive result citing "context deadline exceeded" below is one of these.
   - targets: [trickster-rp, trickster-rpc]

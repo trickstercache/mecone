@@ -275,6 +275,7 @@ type reportFlags struct {
 	csvPath    string
 	mdPath     string
 	reportFile string
+	saveProse  bool
 	minMust    float64
 }
 
@@ -479,6 +480,9 @@ func runReport(_ context.Context, args []string, e *env) error {
 		return firstError(usageErr, errUsage)
 	}
 	rf.adopt(rep)
+	// rendering a report file's own results again also stores its prose in them, so the results
+	// keep describing themselves; results named on the command line are only read
+	rf.saveProse = rep != nil && flags.NArg() == none
 	return execReport(e.stdout, &rf, rep, path)
 }
 
@@ -492,6 +496,15 @@ func resultsPath(flags *flag.FlagSet, rep *config.ReportFile) string {
 		return unset
 	}
 	return rep.Path(rep.Output.Data)
+}
+
+// keep writes described results back to their own file when this command is rendering a report
+// file's own data, and leaves results named on the command line untouched.
+func (r *reportFlags) keep(rep *results.Report, path string) error {
+	if !r.saveProse {
+		return nil
+	}
+	return saveDescribed(rep, path)
 }
 
 // adopt takes the baseline and Markdown path from the report file where no flag gave one.
@@ -524,11 +537,11 @@ func execReport(w io.Writer, rf *reportFlags, file *config.ReportFile, path stri
 	if err := checkFormat(rf.format); err != nil {
 		return err
 	}
-	rep, err := results.ReadFile(path)
+	rep, err := loadDescribed(file, path)
 	if err != nil {
 		return err
 	}
-	if err := redescribe(rep, file); err != nil {
+	if err := rf.keep(rep, path); err != nil {
 		return err
 	}
 	base, err := readBaseline(rf.baseline)

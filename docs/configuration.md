@@ -517,8 +517,13 @@ note behind unnoticed.
 
 Everything the report file supplies is stored in the results, along with a fingerprint of the
 tests that ran and the Go toolchain that built the binary. `mecone report` therefore reproduces
-the published report from the results alone, and applies a `-report-file` over them when the
-wording needs correcting after the run.
+the published report from the results alone.
+
+To correct a report's wording after the run, edit the report file and run
+`mecone report -report-file <file>` with no results named. That renders the report file's own
+`output.data` again and writes the corrected title, introduction and notes back into it, so the
+page and the data never disagree. Nothing else in the results changes. Results named on the
+command line are read and never rewritten.
 
 ## The industry-wide catalog
 

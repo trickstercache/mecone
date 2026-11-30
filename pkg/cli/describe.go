@@ -125,6 +125,24 @@ func (c *clientFlags) describe(rep *results.Report, tests []*testdef.Test) error
 	return nil
 }
 
+// loadDescribed reads saved results and lays the report file's prose over them.
+func loadDescribed(file *config.ReportFile, path string) (*results.Report, error) {
+	rep, err := results.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return rep, redescribe(rep, file)
+}
+
+// saveDescribed writes results back to the file they were read from, in that file's format, so a
+// correction to a report's wording reaches its data as well as its page.
+func saveDescribed(rep *results.Report, path string) error {
+	if results.IsYAMLPath(path) {
+		return rep.WriteYAMLFile(path)
+	}
+	return rep.WriteFile(path)
+}
+
 // redescribe lays a report file's prose over saved results, after checking that its notes still
 // name things those results contain.
 func redescribe(rep *results.Report, file *config.ReportFile) error {

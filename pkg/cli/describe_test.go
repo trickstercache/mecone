@@ -30,14 +30,18 @@ const (
 	argReportFile = "-report-file"
 	pubTitle      = "A published report"
 	pubIntro      = "Why this report exists."
-	pubCorpus     = "the demo tests"
-	pubBaseline   = "the run before"
-	pubNote       = "a remark about the GET test"
-	pubFile       = "report.yaml"
-	pubMD         = "out/report.md"
-	pubData       = "out/data.yaml"
-	pubCSV        = "out/rows.csv"
-	notInReport   = "is not part of this report"
+
+	correctedIntro = "Why this report exists, said better."
+	baseName       = "base.json"
+	outDir         = "out"
+	pubCorpus      = "the demo tests"
+	pubBaseline    = "the run before"
+	pubNote        = "a remark about the GET test"
+	pubFile        = "report.yaml"
+	pubMD          = "out/report.md"
+	pubData        = "out/data.yaml"
+	pubCSV         = "out/rows.csv"
+	notInReport    = "is not part of this report"
 
 	demoTests    = 2
 	firstOnly    = 1
@@ -83,7 +87,7 @@ func published(t *testing.T, data string) (dir, path string) {
 	t.Helper()
 	suites := suitesDir(t)
 	dir = t.TempDir()
-	baseline := filepath.Join(dir, "base.json")
+	baseline := filepath.Join(dir, baseName)
 	expectCode(t.Context(), t, exitOK, cmdRun, argSuitesDir, suites, argJSON, baseline)
 	path = filepath.Join(dir, pubFile)
 	if err := os.WriteFile(path, fmt.Appendf(nil, pubTemplate, suites, baseline, data), testFilePerm); err != nil {
@@ -155,10 +159,44 @@ func TestReportWithReportFile(t *testing.T) {
 	out := expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path)
 	checkOutput(t, out, []string{"# " + pubTitle, pubNote}, nil)
 	checkOutput(t, mustReadFile(t, md), []string{"# " + pubTitle, unchangedOutcomes}, nil)
+	checkProseIsSaved(t, dir, path)
 	// results named on the command line take the report file's prose just the same
-	out = expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path, filepath.Join(dir, "base.json"))
+	out = expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path, filepath.Join(dir, baseName))
 	checkOutput(t, out, []string{"# " + pubTitle}, nil)
 	expectCode(t.Context(), t, exitUsage, cmdReport, argReportFile, path, "one.json", "two.json")
+}
+
+// checkProseIsSaved corrects the report file's wording and renders again: the correction must
+// reach the saved results, in whichever format they are kept, and leave the baseline alone.
+func checkProseIsSaved(t *testing.T, dir, path string) {
+	t.Helper()
+	body := strings.Replace(mustReadFile(t, path), pubIntro, correctedIntro, firstOnly)
+	if err := os.WriteFile(path, []byte(body), testFilePerm); err != nil {
+		t.Fatal(err)
+	}
+	baseline := filepath.Join(dir, baseName)
+	before := mustReadFile(t, baseline)
+	expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path)
+	if got := mustReadReport(t, filepath.Join(dir, outDir, "data.json")).Introduction; got != correctedIntro {
+		t.Errorf("saved introduction = %q, want %q", got, correctedIntro)
+	}
+	expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path, baseline)
+	if mustReadFile(t, baseline) != before {
+		t.Error("results named on the command line were rewritten")
+	}
+}
+
+func TestReportSavesProseAsYAML(t *testing.T) {
+	dir, path := published(t, pubData)
+	expectCode(t.Context(), t, exitOK, cmdRun, argReportFile, path)
+	body := strings.Replace(mustReadFile(t, path), pubIntro, correctedIntro, firstOnly)
+	if err := os.WriteFile(path, []byte(body), testFilePerm); err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path)
+	if got := mustReadReport(t, filepath.Join(dir, pubData)).Introduction; got != correctedIntro {
+		t.Errorf("saved introduction = %q, want %q", got, correctedIntro)
+	}
 }
 
 func TestRunCatalogWithReportFile(t *testing.T) {
@@ -170,7 +208,7 @@ func TestRunCatalogWithReportFile(t *testing.T) {
 	}
 	out := expectCode(t.Context(), t, exitOK, cmdRun, argReportFile, path, argSuitesDir, suitesDir(t))
 	checkOutput(t, out, []string{pubTitle, staticTarget}, nil)
-	rep := mustReadReport(t, filepath.Join(dir, "out", "data.json"))
+	rep := mustReadReport(t, filepath.Join(dir, outDir, "data.json"))
 	if rep.Title != pubTitle || rep.Corpus == nil || rep.Build == nil || len(rep.Runs) != oneRun {
 		t.Errorf("report = %+v", rep)
 	}
@@ -207,7 +245,7 @@ func TestReportFileErrors(t *testing.T) {
 func TestReportFileOutputDirectoryFailure(t *testing.T) {
 	dir, path := published(t, pubData)
 	// a file where the output directory should go cannot become one
-	if err := os.WriteFile(filepath.Join(dir, "out"), nil, testFilePerm); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, outDir), nil, testFilePerm); err != nil {
 		t.Fatal(err)
 	}
 	expectCode(t.Context(), t, exitFailure, cmdRun, argReportFile, path)
