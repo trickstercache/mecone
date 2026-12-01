@@ -13,6 +13,8 @@ output:
 
 corpus:
   label: Q4 2026 tests
+  # the commit, tagged v1.2.0, that holds the suites this report ran
+  ref: a58fd62
 
 baseline:
   data: data/2026-q4-part1.yaml
@@ -34,33 +36,35 @@ introduction: |
   ordinary client can send.
 
   A lower score here does not mean a product got worse. It means it was asked more questions.
+  A higher one does not mean it improved either: a suite that had a handful of tests in part 1
+  can move a long way once it has many more.
   The table of changes lists each product, then each of its suites. "Change" is the difference in
   score, in points, from part 1. A suite with no part 1 score is new in this report.
 
-  Three things about the measurement itself changed between the two parts, and each is the
-  subject of a note below: eleven of the Q3 tests were corrected, each test now uses connections
-  of its own, and each proxy has listeners for the protocols added. Run with the finished
+  Three things about the measurement itself changed between the two parts. Run with the finished
   harness, the Q3 tests give the outcomes part 1 reported.
 
-  This configuration was run several times before the run reported here. The notes name the few
-  tests whose outcome was seen to differ between runs.
+  Eleven of the Q3 tests were corrected. The note on each says what changed.
+
+  Each test now has connections of its own. In part 1 every test of a target shared one pool of
+  connections. Now a request a proxy never answers, or a connection it leaves unusable, can only
+  affect the test that used it. Tests whose origin misbehaves on purpose run one at a time after
+  all the others, since a proxy that sees its origin fail may refuse to contact it for a while.
+
+  Each proxy still runs with its default settings, with one addition: a listener for each
+  protocol it was not already serving. HAProxy, Traefik, Envoy, Varnish and Trickster accept
+  HTTP/2 without TLS on the listener they had; Nginx and Traffic Server have a second listener
+  for it. Every product with TLS of its own has a TLS listener, with a certificate issued for the
+  run, and Nginx, HAProxy, Traefik, Envoy and Trickster serve HTTP/3 there. The listener part 1
+  tested is configured exactly as it was. Varnish is tested without TLS, Squid over HTTP/1.1
+  only, and Traffic Server without HTTP/3, which its image does not include.
+
+  This configuration was run five times, and the run reported here is the last of them. Of 13,830
+  outcomes, 22 were not the same in all five runs, 14 of them over HTTP/3. Across the three runs
+  made with the tests as released, HAProxy's score was 91 twice and 92 once, and no other score
+  moved. The notes name each test whose outcome varied.
 
 notes:
-  - text: >-
-      Each proxy runs with its default settings, as in part 1, with one addition: a listener for
-      each protocol it was not already serving. HAProxy, Traefik, Envoy, Varnish and Trickster
-      accept HTTP/2 without TLS on the listener they had; Nginx and Traffic Server have a second
-      listener for it. Every product with TLS of its own has a TLS listener, with a certificate
-      issued for the run, and Nginx, HAProxy, Traefik, Envoy and Trickster serve HTTP/3 there.
-      The listener part 1 tested is configured exactly as it was. Varnish is tested without TLS,
-      Squid over HTTP/1.1 only, and Traffic Server without HTTP/3, which its image does not
-      include.
-  - text: >-
-      In part 1 every test of a target shared one pool of connections. Each test now has
-      connections of its own, so a request a proxy never answers, or a connection it leaves
-      unusable, can only affect the test that used it. Tests whose origin misbehaves on purpose
-      run one at a time after all the others, since a proxy that sees its origin fail may refuse
-      to contact it for a while.
   - tests:
       - freshness-immutable-expires-with-freshness
       - freshness-max-age-overrides-expires
@@ -112,9 +116,9 @@ notes:
       answered from Envoy's cache. Over HTTP/1.1 it is left unanswered when another request
       shares its connection, which in part 1 held up whichever tests came next. Each test now
       has connections of its own, so nothing else is affected. Over HTTP/2 and HTTP/3 the
-      response to such a request never finishes, and the four tests that ask for one time out. Envoy answers 426 to any HTTP/1.0 request; declining HTTP/1.0 is
-      allowed, so it is recorded once, by http10-request-is-served, and the other HTTP/1.0 tests
-      are skipped for it.
+      response to such a request never finishes, and the four tests that ask for one time out.
+      Envoy answers 426 to any HTTP/1.0 request; declining HTTP/1.0 is allowed, so it is recorded
+      once, by http10-request-is-served, and the other HTTP/1.0 tests are skipped for it.
   - targets: [trafficserver]
     tests: [storage-scheme-in-cache-key]
     text: >-
@@ -124,8 +128,9 @@ notes:
   - targets: [nginx, squid, trickster-rpc]
     tests: [storage-host-in-cache-key]
     text: >-
-      For Nginx this is the default cache key, which names the upstream and not the requested
-      host. For Squid it follows from the accelerator configuration described above.
+      Nginx's default cache key names the upstream and not the requested host. For Squid this
+      follows from the accelerator configuration its own note describes. Trickster's cache key
+      leaves the host out as well.
   - tests:
       - no-vary-search-ignored-parameter-is-not-in-the-key
       - no-vary-search-key-order-is-ignored
@@ -134,9 +139,17 @@ notes:
     text: >-
       No-Vary-Search is still an Internet-Draft. Only published standards are scored, so this is
       reported as an observation and does not count towards any score.
+  - suites: [cache-status]
+    text: >-
+      For a product that does not emit Cache-Status, part 1 scored this suite from one optional
+      test, which it failed, giving 0. Two of the tests added here, about what a proxy does with
+      an origin's Cache-Status, apply to such a product and pass, so the suite's score rises to
+      88 without the product having changed.
   - suites: [proxy-status]
     text: >-
-      No product tested emits Proxy-Status, so every test here beyond the first is skipped.
+      No product tested emits Proxy-Status, so the tests of what the field says fail or are
+      skipped for every product. The one test that passes checks that a proxy leaves an origin's
+      Proxy-Status in place.
   - suites: [http1]
     text: >-
       The requests in this suite are written to the proxy byte for byte, and the replies are read
@@ -149,43 +162,104 @@ notes:
       The requests in this suite are written frame by frame. The tests of malformed messages run
       over HTTP/2 and HTTP/3, whose rules for them are the same. The tests of framing are about
       HTTP/2's own frames. Squid has no HTTP/2 and is not tested here.
-  - tests: [framed-messages-request-trailers-are-accepted]
+  - tests:
+      - framed-messages-request-trailers-are-accepted
+      - content-request-with-trailers-is-accepted
     targets: [trafficserver]
     text: >-
-      This outcome varies from run to run. Over HTTP/2 without TLS, in one run of three, Traffic
-      Server sent the request's trailer section to the origin as part of its content.
+      This outcome varies from run to run. Over HTTP/2, with TLS and without, Traffic Server
+      sometimes sends a request's trailer section to the origin as part of its content. Each of
+      these two tests failed that way in one run of five: the second in this run, over TLS, and
+      the first in an earlier one, without it.
+  - tests:
+      - content-request-trailers-stay-out-of-the-header-section
+      - content-request-trailers-are-relayed
+    targets: [trafficserver]
+    text: >-
+      Over HTTP/2 with TLS this was skipped in this run and not in the four before it, because
+      content-request-with-trailers-is-accepted, which it depends on, failed.
   - tests: [http10-expect-continue-is-ignored]
     targets: [trafficserver]
     text: >-
-      This outcome varies from run to run: in one run of five Traffic Server relayed a 100
-      Continue to an HTTP/1.0 client.
-  - tests: [h2-framing-settings-flood-is-tolerated]
-    targets: [envoy]
-    text: >-
-      This outcome varies from run to run: in one run of three Envoy closed the connection.
-  - tests:
-      - freshness-must-revalidate-fails-closed
-      - upstream-empty-reason-phrase-is-accepted
-      - upstream-garbage-is-a-gateway-error
-    targets: [nginx]
-    text: >-
-      Over HTTP/3 this outcome was seen to differ between two runs. These tests run alone, after
-      an origin failure that Nginx remembers for some seconds, and it does not always forget it
-      in the time it is given.
-  - tests: [freshness-must-revalidate-fails-closed]
-    targets: [haproxy]
-    text: >-
-      Over HTTP/3 this outcome was seen to differ between two runs.
-  - tests: [framed-messages-missing-method-is-rejected]
-    targets: [envoy]
-    text: >-
-      Over HTTP/3 this outcome was seen to differ between two runs.
-  - tests: [validation-304-updates-stored-fields]
-    targets: [varnish]
-    text: >-
-      This outcome was seen to differ between two runs.
+      This passed in all five runs of this configuration. In an earlier series of five runs
+      Traffic Server once relayed a 100 Continue to an HTTP/1.0 client, so a pass here may not
+      repeat.
   - tests: [upstream-garbage-is-a-gateway-error]
     targets: [trafficserver]
     text: >-
-      This outcome was seen to differ between two runs: given an origin reply that is not HTTP,
-      Traffic Server sometimes answers at once and sometimes not until the client gives up.
+      Over HTTP/1.1 this failed in one run of five and passed in this one. Given an origin reply
+      that is not HTTP, Traffic Server sometimes answers at once and sometimes not until the
+      client gives up.
+  - tests: [stale-if-error-covers-connection-failure]
+    targets: [trafficserver]
+    text: >-
+      Over HTTP/2 without TLS this failed in one run of five, when Traffic Server left the
+      request unanswered until the client gave up. It passed in this run.
+  - tests: [h2-framing-settings-flood-is-tolerated]
+    targets: [envoy]
+    text: >-
+      This passed in all five runs of this configuration. In an earlier series of three runs
+      Envoy once closed the connection instead. It is an observation and is not scored.
+  - tests:
+      - freshness-must-revalidate-fails-closed
+      - stale-if-error-covers-connection-failure
+    targets: [nginx]
+    text: >-
+      Over HTTP/3 this was inconclusive in one run of five and passed in the others, this one
+      included. These tests run alone, after an origin failure that Nginx remembers for some
+      seconds, and it does not always forget it in the time it is given.
+  - tests: [upstream-empty-reason-phrase-is-accepted]
+    targets: [nginx]
+    text: >-
+      Over HTTP/3 this failed in two runs of five and passed in the others, this one included.
+      It runs alone, after an origin failure that Nginx remembers for some seconds, and Nginx
+      does not always forget it in the time it is given.
+  - tests: [upstream-garbage-is-a-gateway-error]
+    targets: [nginx]
+    text: >-
+      Over HTTP/3 this failed in four runs of five, this one included: Nginx ended the response
+      stream without answering. In the other run it answered 502.
+  - tests: [freshness-must-revalidate-fails-closed]
+    targets: [haproxy]
+    text: >-
+      Over HTTP/3 this failed in three runs of five, this one included, and passed in two. When
+      it fails, HAProxy cancels the request stream instead of answering with an error status.
+      It is the outcome behind HAProxy's score of 91 or 92.
+  - tests: [upstream-chunk-extensions-are-ignored]
+    targets: [traefik]
+    text: >-
+      Over HTTP/3 this failed in one run of five, when the connection went quiet until the
+      client gave up. It passed in this run.
+  - tests:
+      - collapsing-range-waiters-receive-the-requested-extent
+      - invalidation-unsafe-method-invalidates-target-uri
+      - invalidation-unknown-method-invalidates-target-uri
+    targets: [envoy]
+    text: >-
+      Over HTTP/3 this failed in four runs of five, this one included, and passed in one.
+  - tests:
+      - validation-revalidates-with-weak-etag
+      - framed-messages-uppercase-field-name-is-rejected
+      - framed-messages-missing-method-is-rejected
+    targets: [envoy]
+    text: >-
+      Over HTTP/3 this failed in one run of five and passed in the others, this one included.
+  - tests: [forwarding-keeps-authentication-info]
+    targets: [envoy]
+    text: >-
+      Over HTTP/3 this failed in this run and passed in the four before it. The connection went
+      quiet until the client gave up, which is not about the field the test checks.
+  - tests: [targeted-empty-field-falls-back]
+    targets: [envoy]
+    text: >-
+      Over HTTP/3 this was inconclusive in one run of five, when the connection went quiet until
+      the client gave up. It passed in this run.
+  - tests: [validation-304-updates-stored-fields]
+    targets: [varnish]
+    text: >-
+      Over HTTP/1.1 this failed in one run of five and passed in the others, this one included.
+  - tests: [freshness-must-revalidate-failure-is-504]
+    targets: [trickster-rp]
+    text: >-
+      This is an observation and is not scored. Trickster answered 504 in one run of five and
+      502 in the others, this one included.

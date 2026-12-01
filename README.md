@@ -25,6 +25,7 @@ As Mecone gains tests, scores move for a reason that has nothing to do with the 
 
 Each report is produced by `make soti REPORT=<report file>` from a small report file in `soti/` that holds its title, introduction and notes, and its results are kept in `soti/data/`.
 
+* [2026 Q4 State of the Industry Report, part 2: expanded tests](./soti/2026-q4-soti-part2.md)
 * [2026 Q4 State of the Industry Report, part 1: product updates](./soti/2026-q4-soti-part1.md)
 * [2026 Q3 State of the Industry Report](./soti/2026-q3-soti.md)
 
