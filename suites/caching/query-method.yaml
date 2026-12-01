@@ -1,0 +1,94 @@
+group: query-method
+title: The QUERY method
+description: How a cache treats QUERY, a safe method whose request content is part of what was asked.
+refs: [RFC10008#2.7]
+tests:
+  - id: query-method-is-forwarded-with-its-content
+    title: A QUERY request reaches the origin as QUERY, with its content
+    level: info
+    refs: [RFC10008#2, RFC9110#9.1]
+    steps:
+      - method: QUERY
+        headers: ["Content-Type: application/x-www-form-urlencoded"]
+        body: select=surname&limit=10
+        expect:
+          status: 200
+          forwarded_method: QUERY
+          forwarded_body_intact: true
+
+  - id: query-method-content-is-in-the-cache-key
+    title: A QUERY with different content is not answered with a response stored for another
+    level: must
+    refs: [RFC10008#2.7]
+    responses:
+      surnames:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the surnames
+      addresses:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the addresses
+    steps:
+      - arrange: true
+        method: QUERY
+        headers: ["Content-Type: application/x-www-form-urlencoded"]
+        body: select=surname
+        respond_with: surnames
+        expect: {status: 200, body: the surnames, forwarded: true}
+      - method: QUERY
+        headers: ["Content-Type: application/x-www-form-urlencoded"]
+        body: select=address
+        respond_with: addresses
+        expect:
+          status: 200
+          body: the addresses
+
+  - id: query-method-response-is-not-served-to-get
+    title: A response stored for a QUERY does not answer a GET of the same URI
+    level: must
+    refs: [RFC10008#2.7, RFC9111#4]
+    responses:
+      queried:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the answer to the query
+      fetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the resource itself
+    steps:
+      - arrange: true
+        method: QUERY
+        headers: ["Content-Type: application/x-www-form-urlencoded"]
+        body: select=surname
+        respond_with: queried
+        expect: {status: 200, body: the answer to the query, forwarded: true}
+      - respond_with: fetched
+        expect:
+          status: 200
+          body: the resource itself
+
+  - id: query-method-response-is-reused
+    title: A stored QUERY response can answer the same QUERY again
+    level: may
+    refs: [RFC10008#2.7]
+    requires: [storage-reuse-fresh]
+    responses:
+      first:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the first answer
+      second:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the second answer
+    steps:
+      - arrange: true
+        method: QUERY
+        headers: ["Content-Type: application/x-www-form-urlencoded"]
+        body: select=surname
+        respond_with: first
+        expect: {status: 200, body: the first answer, forwarded: true}
+      - method: QUERY
+        headers: ["Content-Type: application/x-www-form-urlencoded"]
+        body: select=surname
+        respond_with: second
+        expect:
+          status: 200
+          body: the first answer
+          forwarded: false

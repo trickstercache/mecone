@@ -29,6 +29,7 @@ import (
 const (
 	argReportFile = "-report-file"
 	pubTitle      = "A published report"
+	pubHeading    = "# " + pubTitle
 	pubIntro      = "Why this report exists."
 
 	correctedIntro = "Why this report exists, said better."
@@ -110,7 +111,7 @@ func TestRunWithReportFile(t *testing.T) {
 	out := expectCode(t.Context(), t, exitOK, cmdRun, argReportFile, path)
 	checkOutput(t, out, []string{pubTitle, "Notes: 2"}, nil)
 	md := mustReadFile(t, filepath.Join(dir, pubMD))
-	checkOutput(t, md, []string{"# " + pubTitle, pubIntro, pubCorpus, "suites as of abc1234", "## Notes", pubNote, unchangedOutcomes}, nil)
+	checkOutput(t, md, []string{pubHeading, pubIntro, pubCorpus, "suites as of abc1234", "## Notes", pubNote, unchangedOutcomes}, nil)
 	checkOutput(t, mustReadFile(t, filepath.Join(dir, pubCSV)), []string{"basics-get", pubNote}, nil)
 	checkDescribed(t, mustReadReport(t, filepath.Join(dir, pubData)))
 }
@@ -157,12 +158,12 @@ func TestReportWithReportFile(t *testing.T) {
 	}
 	// with no results named, the report file's own data is rendered again, to its own paths
 	out := expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path)
-	checkOutput(t, out, []string{"# " + pubTitle, pubNote}, nil)
-	checkOutput(t, mustReadFile(t, md), []string{"# " + pubTitle, unchangedOutcomes}, nil)
+	checkOutput(t, out, []string{pubHeading, pubNote}, nil)
+	checkOutput(t, mustReadFile(t, md), []string{pubHeading, unchangedOutcomes}, nil)
 	checkProseIsSaved(t, dir, path)
 	// results named on the command line take the report file's prose just the same
 	out = expectCode(t.Context(), t, exitOK, cmdReport, argReportFile, path, filepath.Join(dir, baseName))
-	checkOutput(t, out, []string{"# " + pubTitle}, nil)
+	checkOutput(t, out, []string{pubHeading}, nil)
 	expectCode(t.Context(), t, exitUsage, cmdReport, argReportFile, path, "one.json", "two.json")
 }
 

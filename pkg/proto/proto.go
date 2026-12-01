@@ -44,9 +44,6 @@ const (
 	http3Major = 3
 )
 
-// ErrUnsupported is returned for a protocol Mecone recognizes but cannot speak yet.
-var ErrUnsupported = errors.New("protocol not yet supported")
-
 // All lists every recognized protocol.
 var All = []Proto{H1, H2, H2C, H3}
 

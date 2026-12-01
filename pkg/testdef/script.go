@@ -61,12 +61,14 @@ func (t *Test) wireResponses() map[string]protocol.Response {
 	}
 	out := make(map[string]protocol.Response, len(t.Responses))
 	for name, r := range t.Responses {
-		out[name] = r.wire()
+		out[name] = r.Wire()
 	}
 	return out
 }
 
-func (r *Response) wire() protocol.Response {
+// Wire returns the response as the origin is told to send it, which is also what its body is
+// worked out from.
+func (r *Response) Wire() protocol.Response {
 	out := protocol.Response{
 		Status:             r.Status,
 		Headers:            r.Headers,
@@ -77,6 +79,12 @@ func (r *Response) wire() protocol.Response {
 		Ranges:             r.Ranges,
 		DelayMS:            time.Duration(r.Delay).Milliseconds(),
 		Disconnect:         r.Disconnect,
+		OmitDate:           r.OmitDate,
+		Encoding:           r.Encoding,
+		ChunkSize:          r.ChunkSize,
+		ChunkDelayMS:       time.Duration(r.ChunkDelay).Milliseconds(),
+		TruncateAfter:      r.TruncateAfter,
+		Raw:                r.Raw,
 	}
 	for _, in := range r.Interim {
 		out.Interim = append(out.Interim, protocol.Interim{Status: in.Status, Headers: in.Headers})

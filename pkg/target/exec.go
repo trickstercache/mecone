@@ -31,6 +31,8 @@ type Command struct {
 	Env  []string
 	// Log receives the command's output while it runs.
 	Log io.Writer
+	// Stdin is what the command reads, when it reads anything.
+	Stdin io.Reader
 }
 
 // Running is a command that was started and left running.
@@ -73,6 +75,7 @@ func newCmd(ctx context.Context, c Command) *exec.Cmd {
 	cmd := execCommand(ctx, c.Path)
 	cmd.Args = append(cmd.Args, c.Args...)
 	cmd.Dir = c.Dir
+	cmd.Stdin = c.Stdin
 	if len(c.Env) > none {
 		cmd.Env = append(os.Environ(), c.Env...)
 	}

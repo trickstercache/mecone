@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/trickstercache/mecone/pkg/proto"
 	"github.com/trickstercache/mecone/pkg/testdef"
 
 	"go.yaml.in/yaml/v3"
@@ -56,11 +57,13 @@ type Suite struct {
 
 // Group is one file of related tests.
 type Group struct {
-	ID          string          `yaml:"group"`
-	Title       string          `yaml:"title"`
-	Description string          `yaml:"description,omitempty"`
-	Refs        []testdef.Ref   `yaml:"refs,omitempty"`
-	Tests       []*testdef.Test `yaml:"tests"`
+	ID          string        `yaml:"group"`
+	Title       string        `yaml:"title"`
+	Description string        `yaml:"description,omitempty"`
+	Refs        []testdef.Ref `yaml:"refs,omitempty"`
+	// Protocols are the client protocols the group's tests run over, for tests that name none.
+	Protocols []proto.Proto   `yaml:"protocols,omitempty"`
+	Tests     []*testdef.Test `yaml:"tests"`
 }
 
 // Corpus is a validated, indexed set of suites.
@@ -227,6 +230,16 @@ func checkGroup(where string, g *Group) []error {
 			errs = append(errs, fmt.Errorf("%s: ref %q must look like RFC9111#5.2.2.5", where, r))
 		}
 	}
+	return append(errs, checkProtocols(where, g.Protocols)...)
+}
+
+func checkProtocols(where string, protocols []proto.Proto) []error {
+	var errs []error
+	for _, p := range protocols {
+		if _, err := proto.Parse(string(p)); err != nil {
+			errs = append(errs, fmt.Errorf("%s: protocols: %w", where, err))
+		}
+	}
 	return errs
 }
 
@@ -235,14 +248,15 @@ func (c *Corpus) addTest(where string, s *Suite, g *Group, t *testdef.Test) erro
 		return fmt.Errorf("%s: empty test entry", where)
 	}
 	t.Suite, t.Group = s.ID, g.ID
+	// the group's protocols are taken on first, since some of a test's rules depend on them
+	if len(t.Protocols) == none {
+		t.Protocols = slices.Clone(g.Protocols)
+	}
 	if err := t.Validate(); err != nil {
 		return fmt.Errorf("%s: %w", where, err)
 	}
-	if len(t.Refs) == none {
-		if len(g.Refs) == none {
-			return fmt.Errorf("%s: test %q cites no refs; add refs to the test or its group", where, t.ID)
-		}
-		t.Refs = slices.Clone(g.Refs)
+	if err := citeRefs(where, g, t); err != nil {
+		return err
 	}
 	if prev, dup := c.byID[t.ID]; dup {
 		return fmt.Errorf("%s: test id %q is already used in %s/%s", where, t.ID, prev.Suite, prev.Group)
@@ -250,6 +264,22 @@ func (c *Corpus) addTest(where string, s *Suite, g *Group, t *testdef.Test) erro
 	c.byID[t.ID] = t
 	c.tests = append(c.tests, t)
 	return nil
+}
+
+// citeRefs gives a test its group's references when it has none of its own, and holds it to the
+// rule that what is not yet a standard is observed and never scored.
+func citeRefs(where string, g *Group, t *testdef.Test) error {
+	if len(t.Refs) == none {
+		t.Refs = slices.Clone(g.Refs)
+	}
+	switch {
+	case len(t.Refs) == none:
+		return fmt.Errorf("%s: test %q cites no refs; add refs to the test or its group", where, t.ID)
+	case t.Level != testdef.LevelInfo && slices.ContainsFunc(t.Refs, testdef.Ref.IsDraft):
+		return fmt.Errorf("%s: test %q cites an Internet-Draft, so its level must be info", where, t.ID)
+	default:
+		return nil
+	}
 }
 
 func (c *Corpus) checkRequires() []error {

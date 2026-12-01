@@ -123,6 +123,12 @@ trickster-dev-test:
 trickster-versions-test:
 	@$(call reportPaths,trickster-versions,json)
 
+# Tests the proxies that can speak HTTP/2 to their origin, configured to do so, writing a YAML,
+# CSV and Markdown report per run.
+.PHONY: upstream-h2-test
+upstream-h2-test:
+	@$(call reportPaths,upstream-h2,yaml)
+
 # Produces a published report from its report file: `make soti REPORT=soti/2026-q4-soti-part1.yaml`.
 # The report file names the catalog to test, the baseline to compare against, the prose to print
 # and the files to write. CORPUS_REF=<commit> runs the suites as they were at that commit instead

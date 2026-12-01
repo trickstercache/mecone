@@ -171,7 +171,7 @@ func (c *clientFlags) register(flags *flag.FlagSet) {
 	flags.StringVar(&c.config, flagConfig, unset, "configuration file supplying defaults and, optionally, a catalog of proxy targets")
 	flags.StringVar(&c.target, "target", unset, "base URL of the proxy under test, such as http://proxy:8080")
 	flags.StringVar(&c.control, "control", unset, "origin control-plane URL, when reachable directly; defaults to -target (through the proxy)")
-	flags.StringVar(&c.protos, flagProto, "h1", "comma-separated client protocols: h1, h2, h2c")
+	flags.StringVar(&c.protos, flagProto, "h1", "comma-separated client protocols: h1, h2, h2c, h3")
 	flags.StringVar(&c.jsonPath, flagJSON, unset, "write the full results to this JSON file")
 	flags.StringVar(&c.yamlPath, flagYAML, unset, "write the full results to this YAML file")
 	flags.StringVar(&c.csvPath, flagCSV, unset, "write one row per request, with timings, to this CSV file")
@@ -181,7 +181,7 @@ func (c *clientFlags) register(flags *flag.FlagSet) {
 	flags.StringVar(&c.reportFile, flagReportFile, unset, reportFileUsage)
 	flags.IntVar(&c.concurrency, flagConcurrency, defaultConcurrency, "number of tests to run at once")
 	flags.DurationVar(&c.timeout, flagTimeout, defaultTimeout, "timeout for each request")
-	flags.BoolVar(&c.insecure, flagInsecure, false, "skip TLS certificate verification of the proxy under test")
+	flags.BoolVar(&c.insecure, flagInsecure, false, "trust whatever certificate an https proxy under test presents, and only that one")
 }
 
 func (c *clientFlags) runner(target, control string) (*client.Runner, error) {
@@ -254,6 +254,7 @@ func writeToFile(path string, emit func(io.Writer) error) (err error) {
 type originFlags struct {
 	listen    string
 	tlsListen string
+	h3Listen  string
 	tlsCert   string
 	tlsKey    string
 }
@@ -261,12 +262,13 @@ type originFlags struct {
 func (o *originFlags) register(flags *flag.FlagSet, defaultListen string) {
 	flags.StringVar(&o.listen, "listen", defaultListen, "cleartext listen address, serving HTTP/1.1 and h2c; empty disables")
 	flags.StringVar(&o.tlsListen, "tls-listen", unset, "TLS listen address, serving HTTP/1.1 and HTTP/2")
+	flags.StringVar(&o.h3Listen, "h3-listen", unset, "UDP listen address, serving HTTP/3 with the same certificate")
 	flags.StringVar(&o.tlsCert, "tls-cert", unset, "TLS certificate file (PEM)")
 	flags.StringVar(&o.tlsKey, "tls-key", unset, "TLS private key file (PEM)")
 }
 
 func (o *originFlags) options() origin.Options {
-	return origin.Options{Listen: o.listen, TLSListen: o.tlsListen, TLSCert: o.tlsCert, TLSKey: o.tlsKey}
+	return origin.Options{Listen: o.listen, TLSListen: o.tlsListen, TLSCert: o.tlsCert, TLSKey: o.tlsKey, H3Listen: o.h3Listen}
 }
 
 type reportFlags struct {

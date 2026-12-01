@@ -1,0 +1,207 @@
+group: upstream
+title: Legacy and malformed origin messages
+description: >-
+  What a proxy passes on when the origin answers the way HTTP/1.0 did, or with a message that is
+  not valid. Each response here is written to the connection byte for byte.
+refs: [RFC9112#6.3]
+tests:
+  - id: upstream-http10-response-is-delivered-whole
+    title: An HTTP/1.0 response that ends when the connection closes is delivered whole
+    level: must
+    refs: [RFC9112#6.3, RFC1945#7.2.2]
+    responses:
+      legacy:
+        raw: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\nsent the way HTTP/1.0 sent things"
+    steps:
+      - expect:
+          status: 200
+          body: sent the way HTTP/1.0 sent things
+
+  - id: upstream-http10-version-is-not-relayed
+    title: An HTTP/1.0 response from the origin reaches an HTTP/1.1 client as HTTP/1.1
+    level: info
+    refs: [RFC9112#2.3]
+    protocols: [h1]
+    requires: [upstream-http10-response-is-delivered-whole]
+    responses:
+      legacy:
+        raw: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\nsent the way HTTP/1.0 sent things"
+    steps:
+      - expect:
+          status: 200
+          http_version: HTTP/1.1
+
+  - id: upstream-close-delimited-response-is-delivered-whole
+    title: An HTTP/1.1 response with no declared length is read until the origin closes
+    level: must
+    refs: [RFC9112#6.3]
+    responses:
+      unframed:
+        raw: "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\nread until the connection closes"
+    steps:
+      - expect:
+          status: 200
+          body: read until the connection closes
+
+  - id: upstream-empty-reason-phrase-is-accepted
+    title: A status line with no reason phrase is accepted
+    level: must
+    refs: [RFC9112#4]
+    responses:
+      terse:
+        raw: "HTTP/1.1 200 \r\nContent-Length: 5\r\nCache-Control: no-store\r\n\r\nhello"
+    steps:
+      - expect:
+          status: 200
+          body: hello
+
+  - id: upstream-chunk-extensions-are-ignored
+    title: Chunk extensions from the origin do not disturb the content
+    level: must
+    refs: [RFC9112#7.1.1]
+    responses:
+      extended:
+        raw: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\n\r\n5;mecone=1\r\nhello\r\n6;mecone=\"two\"\r\n world\r\n0\r\n\r\n"
+    steps:
+      - expect:
+          status: 200
+          body: hello world
+
+  - id: upstream-transfer-encoding-overrides-content-length
+    title: A response framed both ways is read as chunked, or refused
+    level: must
+    refs: [RFC9112#6.3]
+    responses:
+      both:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    steps:
+      # read by its Content-Length, the content would be the first three bytes of the chunk
+      # framing; refusing the response is the other thing a proxy may do, with any error status
+      - expect:
+          any_of:
+            - {status: 200, body: hello}
+            - {status: [500, 502, 503, 504]}
+
+  - id: upstream-differing-content-lengths-are-a-502
+    title: A response with two different Content-Length values is answered with 502
+    level: must
+    refs: [RFC9112#6.3]
+    responses:
+      ambiguous:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 11\r\nCache-Control: no-store\r\n\r\nhello world"
+    steps:
+      - expect:
+          status: 502
+
+  - id: upstream-repeated-content-length-is-one-length
+    title: A response that repeats one Content-Length value is read with that length, or refused
+    level: must
+    refs: [RFC9112#6.3]
+    responses:
+      repeated:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\nCache-Control: no-store\r\n\r\nhello"
+    steps:
+      - expect:
+          any_of:
+            - {status: 200, body: hello}
+            - {status: 502}
+
+  - id: upstream-invalid-chunk-size-is-incomplete
+    title: A chunked response with an unreadable chunk size is not passed on as complete
+    level: must
+    refs: [RFC9112#8, RFC9112#7.1]
+    responses:
+      broken:
+        # the origin stalls before the unreadable chunk, as a failing server would, so that a proxy
+        # relaying the response as it arrives has passed the first chunk on by then
+        raw: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\n\r\n5\r\nhello\r\n${pause:250ms}ZZ\r\nnever a valid chunk\r\n0\r\n\r\n"
+    steps:
+      # the client may be told with an error status, or by the response being cut off; what it
+      # must not get is a response that looks whole
+      - expect:
+          may_fail: true
+          status: [500, 502, 503, 504]
+
+  - id: upstream-truncated-header-section-is-a-gateway-error
+    title: An origin response that ends inside its header section is reported as 502 or 504
+    level: should
+    refs: [RFC9112#8, RFC9110#15.6.3]
+    responses:
+      unfinished:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Mecone-Unfin"
+    steps:
+      - expect:
+          status: [502, 504]
+
+  - id: upstream-garbage-is-a-gateway-error
+    title: An origin reply that is not an HTTP response is reported as 502
+    level: should
+    refs: [RFC9110#15.6.3]
+    responses:
+      garbage:
+        raw: "this is not an HTTP response\r\n\r\n"
+    steps:
+      - expect:
+          status: 502
+
+  - id: upstream-whitespace-before-colon-is-removed
+    title: Whitespace between a response field name and its colon is removed before forwarding
+    level: must
+    refs: [RFC9112#5.1]
+    responses:
+      spaced:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nCache-Control: no-store\r\nX-Mecone-Spaced : value\r\n\r\nhello"
+    steps:
+      - expect:
+          any_of:
+            - {status: 200, body: hello, headers: ["X-Mecone-Spaced: value"]}
+            - {status: [500, 502, 503, 504]}
+
+  - id: upstream-nul-in-a-field-is-refused-or-replaced
+    title: A NUL in a response field value is replaced with a space, or the response refused
+    level: must
+    refs: [RFC9110#5.5]
+    responses:
+      nul:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nCache-Control: no-store\r\nX-Mecone-Nul: a\0b\r\n\r\nhello"
+    steps:
+      - expect:
+          any_of:
+            - {status: 200, body: hello, headers: ["X-Mecone-Nul: a b"]}
+            - {status: [500, 502, 503, 504]}
+
+  - id: upstream-bare-cr-in-a-field-is-refused-or-replaced
+    title: A bare CR in a response field value is replaced with a space, or the response refused
+    level: must
+    refs: [RFC9112#2.2, RFC9110#5.5]
+    responses:
+      bare:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nCache-Control: no-store\r\nX-Mecone-Bare: a\rb\r\n\r\nhello"
+    steps:
+      - expect:
+          any_of:
+            - {status: 200, body: hello, headers: ["X-Mecone-Bare: a b"]}
+            - {status: [500, 502, 503, 504]}
+
+  - id: upstream-extra-data-is-not-a-second-response
+    title: Bytes the origin sends after a complete response are not delivered as another response
+    level: must
+    refs: [RFC9112#6.3, RFC9112#11.1]
+    responses:
+      doubled:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nCache-Control: no-store\r\n\r\nfirstHTTP/1.1 200 OK\r\nContent-Length: 8\r\nCache-Control: no-store\r\n\r\nsmuggled"
+      honest:
+        headers: ["Cache-Control: no-store"]
+        body: the honest response
+    steps:
+      - respond_with: doubled
+        expect:
+          status: 200
+          body: first
+      # the next request on the same client connection must be answered by the origin, not by
+      # whatever was left over from the last exchange
+      - respond_with: honest
+        expect:
+          status: 200
+          body: the honest response
+          forwarded: true

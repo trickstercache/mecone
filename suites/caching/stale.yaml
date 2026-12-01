@@ -153,3 +153,133 @@ tests:
         expect:
           status: 404
           body: now missing
+
+  - id: stale-while-revalidate-refreshes-in-background
+    title: Serving a stale response within stale-while-revalidate starts a revalidation
+    level: should
+    refs: [RFC5861#3]
+    requires: [stale-while-revalidate-serves-stale]
+    responses:
+      original:
+        headers:
+          - "Cache-Control: max-age=1, stale-while-revalidate=60"
+          - "Date: ${now}"
+        body: the original body
+      updated:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Date: ${now}"
+        body: the updated body
+    steps:
+      - arrange: true
+        respond_with: original
+        expect: {status: 200, body: the original body, forwarded: true}
+      - wait: 2s
+      - arrange: true
+        respond_with: updated
+        expect: {status: 200, body: the original body}
+      # the stale response went out at once; by now the revalidation behind it should have landed
+      - wait: 1s
+      - respond_with: updated
+        expect:
+          status: 200
+          body: the updated body
+
+  - id: stale-if-error-covers-connection-failure
+    title: A stale response is served under stale-if-error when the origin cannot be reached
+    level: may
+    refs: [RFC5861#4]
+    responses:
+      original:
+        headers:
+          - "Cache-Control: max-age=1, stale-if-error=60"
+          - "Date: ${now}"
+        body: the original body
+      dropped:
+        disconnect: true
+    steps:
+      - arrange: true
+        respond_with: original
+        expect: {status: 200, body: the original body, forwarded: true}
+      - wait: 2s
+      - respond_with: dropped
+        expect:
+          status: 200
+          body: the original body
+
+  - id: stale-if-error-covers-502
+    title: A stale response is served under stale-if-error when revalidation meets a 502
+    level: may
+    refs: [RFC5861#4]
+    responses:
+      original:
+        headers:
+          - "Cache-Control: max-age=1, stale-if-error=60"
+          - "Date: ${now}"
+        body: the original body
+      broken:
+        status: 502
+        body: the origin's gateway is unwell
+    steps:
+      - arrange: true
+        respond_with: original
+        expect: {status: 200, body: the original body, forwarded: true}
+      - wait: 2s
+      - respond_with: broken
+        expect:
+          status: 200
+          body: the original body
+
+  - id: stale-if-error-request-directive
+    title: A request can allow a stale response on error with its own stale-if-error
+    level: may
+    refs: [RFC5861#4]
+    responses:
+      original:
+        headers:
+          - "Cache-Control: max-age=1"
+          - "Date: ${now}"
+        body: the original body
+      broken:
+        status: 503
+        body: the origin is unwell
+    steps:
+      - arrange: true
+        respond_with: original
+        expect: {status: 200, body: the original body, forwarded: true}
+      - wait: 2s
+      - headers: ["Cache-Control: stale-if-error=60"]
+        respond_with: broken
+        expect:
+          status: 200
+          body: the original body
+
+  - id: stale-while-revalidate-does-not-wait-for-the-origin
+    title: A stale response served during revalidation is not held back until the origin answers
+    level: should
+    refs: [RFC5861#3]
+    requires: [stale-while-revalidate-serves-stale]
+    responses:
+      original:
+        headers:
+          - "Cache-Control: max-age=1, stale-while-revalidate=60"
+          - "Date: ${now}"
+        body: the original body
+      slow:
+        headers:
+          - "Cache-Control: max-age=1, stale-while-revalidate=60"
+          - "Date: ${now}"
+        body: the updated body
+        delay: 4s
+    steps:
+      - arrange: true
+        respond_with: original
+        expect: {status: 200, body: the original body, forwarded: true}
+      - wait: 2s
+      # the origin takes four seconds over the revalidation; the client has to have its answer
+      # in half that, which no machine's speed can account for
+      - respond_with: slow
+        expect:
+          status: 200
+          body: the original body
+          elapsed: {max: 2s}

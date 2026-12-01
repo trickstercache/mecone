@@ -24,13 +24,19 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/trickstercache/mecone/pkg/config"
 	"github.com/trickstercache/mecone/pkg/protocol"
 )
 
 const (
-	dockerBin = "docker"
+	udpSuffix = "/udp"
+	// containerTLSDir is where a container finds the certificate issued for its TLS listener
+	containerTLSDir = "/etc/mecone-tls"
+	localhost       = "localhost"
+	flagPublish     = "--publish"
+	dockerBin       = "docker"
 	// NetworkBridge publishes the proxy's port to this machine, which is how a container reaches a
 	// Mecone running outside docker on hosts where a container cannot share the host's network.
 	NetworkBridge = "bridge"
@@ -45,6 +51,7 @@ const (
 
 	digestFormat = "{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}"
 	digestSep    = "@"
+	dash         = "-"
 )
 
 // NetworkMode is the network a target's container joins, resolving the default for this machine.
@@ -83,22 +90,30 @@ func startDocker(ctx context.Context, t *config.Target, v Vars, x Exec) (*Instan
 		return nil, err
 	}
 	v.WorkDir = dir
-	files, v, err := renderFiles(t.Docker.Files, v, t.BaseDir, staged)
+	name := containerName(t.Name)
+	// the certificate covers every name the proxy can be reached by, in or out of a docker network
+	tlsFiles, err := v.withIdentity(containerTLSDir, []string{localhost, config.LoopbackHost, name, containerHost(t.Name)}, time.Now())
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("issuing a certificate for %s: %w", t.Name, err)
+	}
+	files, v, err := renderFiles(t.Docker.Files, tlsFiles.vars, t.BaseDir)
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	name := containerName(t.Name)
-	out, err := x.Output(ctx, Command{Path: dockerBin, Args: dockerArgs(t.Docker, v, name, files)})
-	if err != nil {
+	if err := runContainer(ctx, t.Docker, v, x, name, append(files, tlsFiles.files...)); err != nil {
 		cleanup()
-		return nil, fmt.Errorf("docker run %s: %w: %s", t.Docker.Ref(), err, bytes.TrimSpace(out))
+		return nil, err
 	}
+	addrOf := func(port int) string { return dockerAddr(t.Docker, v, name, port) }
 	return &Instance{
-		BaseURL: dockerURL(t.Docker, v, name),
-		logs:    func(ctx context.Context) string { return dockerLogs(ctx, x, name) },
-		stop:    func(ctx context.Context) error { return stopContainer(ctx, x, name, cleanup) },
-		digest:  func(ctx context.Context) string { return imageDigest(ctx, x, t.Docker.Ref()) },
+		BaseURL:    schemeHTTP + addrOf(v.ListenPort),
+		Alternates: v.alternates(addrOf),
+		Roots:      tlsFiles.roots,
+		logs:       func(ctx context.Context) string { return dockerLogs(ctx, x, name) },
+		stop:       func(ctx context.Context) error { return stopContainer(ctx, x, name, cleanup) },
+		digest:     func(ctx context.Context) string { return imageDigest(ctx, x, t.Docker.Ref()) },
 	}, nil
 }
 
@@ -117,6 +132,46 @@ func imageDigest(ctx context.Context, x Exec, ref string) string {
 	return digest
 }
 
+// runContainer creates the container, copies its configuration files in, and only then starts it,
+// so the proxy never runs without them.
+func runContainer(ctx context.Context, d *config.Docker, v Vars, x Exec, name string, files []rendered) error {
+	out, err := x.Output(ctx, Command{Path: dockerBin, Args: dockerArgs(d, v, name)})
+	if err != nil {
+		return fmt.Errorf("docker create %s: %w: %s", d.Ref(), err, bytes.TrimSpace(out))
+	}
+	if err := copyFiles(ctx, x, name, files); err != nil {
+		discardContainer(ctx, x, name)
+		return err
+	}
+	out, err = x.Output(ctx, Command{Path: dockerBin, Args: []string{"start", name}})
+	if err != nil {
+		discardContainer(ctx, x, name)
+		return fmt.Errorf("docker start %s: %w: %s", d.Ref(), err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+func copyFiles(ctx context.Context, x Exec, name string, files []rendered) error {
+	if len(files) == none {
+		return nil
+	}
+	tarball, err := archive(files, time.Now())
+	if err != nil {
+		return err
+	}
+	cmd := Command{Path: dockerBin, Args: []string{"cp", "-", name + colon + archiveRoot}, Stdin: bytes.NewReader(tarball)}
+	if out, err := x.Output(ctx, cmd); err != nil {
+		return fmt.Errorf("copying files into %s: %w: %s", name, err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// discardContainer removes a container that was created but never started, which docker's own
+// removal on exit does not cover. It runs even when the start was canceled.
+func discardContainer(ctx context.Context, x Exec, name string) {
+	_, _ = x.Output(context.WithoutCancel(ctx), Command{Path: dockerBin, Args: []string{"rm", "--force", name}})
+}
+
 func stopContainer(ctx context.Context, x Exec, name string, cleanup func()) error {
 	defer cleanup()
 	out, err := x.Output(ctx, Command{Path: dockerBin, Args: []string{"stop", "-t", stopTimeout, name}})
@@ -126,14 +181,13 @@ func stopContainer(ctx context.Context, x Exec, name string, cleanup func()) err
 	return nil
 }
 
-func dockerArgs(d *config.Docker, v Vars, name string, files []rendered) []string {
-	args := []string{"run", "--detach", "--rm", "--name", name, "--pull", d.PullPolicy()}
+func dockerArgs(d *config.Docker, v Vars, name string) []string {
+	// the host name is the target's own, so a proxy that reports its host name says the same
+	// thing on every run rather than a container ID that changes each time
+	args := []string{"create", "--rm", "--name", name, "--hostname", containerHost(v.Name), "--pull", d.PullPolicy()}
 	args = append(args, networkArgs(d, v)...)
 	for _, e := range d.Env {
 		args = append(args, "--env", v.Expand(e))
-	}
-	for _, f := range files {
-		args = append(args, "--volume", f.host+colon+f.target+":ro")
 	}
 	for _, vol := range d.Volumes {
 		args = append(args, "--volume", v.Expand(vol))
@@ -143,28 +197,46 @@ func dockerArgs(d *config.Docker, v Vars, name string, files []rendered) []strin
 	return append(args, v.ExpandAll(d.Args)...)
 }
 
+// containerHost turns a target's name into a valid host name, in which an underscore is not allowed.
+func containerHost(target string) string {
+	return strings.ReplaceAll(target, "_", dash)
+}
+
 func networkArgs(d *config.Docker, v Vars) []string {
-	port := strconv.Itoa(v.ListenPort)
 	switch mode := NetworkMode(d); mode {
 	case config.NetworkHost:
 		return []string{"--network", config.NetworkHost}
 	case NetworkBridge:
-		return []string{
-			"--publish", v.ListenHost + colon + port + colon + port,
-			"--add-host", DockerHostGateway + ":host-gateway",
-		}
+		return append(published(v), "--add-host", DockerHostGateway+":host-gateway")
 	default:
 		return []string{"--network", mode}
 	}
 }
 
-// dockerURL is where the client reaches the proxy: a host or published port on this machine, or
-// the container itself when Mecone shares a docker network with it.
-func dockerURL(d *config.Docker, v Vars, name string) string {
-	if mode := NetworkMode(d); mode == config.NetworkHost || mode == NetworkBridge {
-		return "http://" + v.ListenAddr()
+// published maps each port the proxy listens on to the same port on this machine, and the TLS
+// port over UDP as well when the proxy serves HTTP/3 there.
+func published(v Vars) []string {
+	var args []string
+	for _, port := range []int{v.ListenPort, v.H2CPort, v.TLSPort} {
+		if port > none {
+			p := strconv.Itoa(port)
+			args = append(args, flagPublish, v.ListenHost+colon+p+colon+p)
+		}
 	}
-	return "http://" + name + colon + strconv.Itoa(v.ListenPort)
+	if v.H3 && v.TLSPort > none {
+		p := strconv.Itoa(v.TLSPort)
+		args = append(args, flagPublish, v.ListenHost+colon+p+colon+p+udpSuffix)
+	}
+	return args
+}
+
+// dockerAddr is where the client reaches one of the proxy's ports: a host or published port on
+// this machine, or the container itself when Mecone shares a docker network with it.
+func dockerAddr(d *config.Docker, v Vars, name string, port int) string {
+	if mode := NetworkMode(d); mode == config.NetworkHost || mode == NetworkBridge {
+		return v.addr(port)
+	}
+	return name + colon + strconv.Itoa(port)
 }
 
 func dockerLogs(ctx context.Context, x Exec, name string) string {
@@ -176,7 +248,7 @@ func dockerLogs(ctx context.Context, x Exec, name string) string {
 }
 
 func containerName(name string) string {
-	return "mecone-" + name + "-" + protocol.NewID()[:nameIDLength]
+	return "mecone" + dash + name + dash + protocol.NewID()[:nameIDLength]
 }
 
 func hostname() string {

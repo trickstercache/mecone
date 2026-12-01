@@ -26,6 +26,11 @@ import (
 // notes finds the remarks a report prints beside one of its tests, suites or targets.
 type notes []results.Note
 
+const (
+	// codeMark sets a test or suite ID in code type
+	codeMark = "`"
+)
+
 // covers reports whether a note applies to a target: one that names no targets applies to all.
 func covers(n results.Note, target string) bool {
 	return len(n.Targets) == none || slices.Contains(n.Targets, target)
@@ -91,10 +96,10 @@ func (ns notes) general() []results.Note {
 func subject(n results.Note) string {
 	var parts []string
 	for _, id := range n.Tests {
-		parts = append(parts, "`"+id+"`")
+		parts = append(parts, codeMark+id+codeMark)
 	}
 	for _, s := range n.Suites {
-		parts = append(parts, "suite `"+s+"`")
+		parts = append(parts, "suite "+codeMark+s+codeMark)
 	}
 	return strings.Join(parts, listSep)
 }

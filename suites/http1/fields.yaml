@@ -1,0 +1,58 @@
+group: fields
+title: Field line syntax in requests
+description: What a proxy does with request field lines that are not written as the grammar allows.
+refs: [RFC9112#5]
+protocols: [h1]
+tests:
+  - id: fields-whitespace-before-colon-is-rejected
+    title: A request with whitespace between a field name and its colon is answered with 400
+    level: must
+    refs: [RFC9112#5.1]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nX-Mecone-Spaced : 1\r\n\r\n"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: fields-obs-fold-is-rejected-or-unfolded
+    title: A folded request field line is answered with 400, or reaches the origin as one line
+    level: must
+    refs: [RFC9112#5.2]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nX-Mecone-Folded: first\r\n second\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 400, forwarded: false}
+            - {status: 200, forwarded_headers: ['X-Mecone-Folded: ~^first +second$']}
+
+  - id: fields-bare-cr-is-rejected-or-replaced
+    title: A bare CR in a request field value is refused, or replaced with a space
+    level: must
+    refs: [RFC9112#2.2, RFC9110#5.5]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nX-Mecone-Bare: a\rb\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 400, forwarded: false}
+            - {status: 200, forwarded_headers: ["X-Mecone-Bare: a b"]}
+
+  - id: fields-nul-is-rejected-or-replaced
+    title: A NUL in a request field value is refused, or replaced with a space
+    level: must
+    refs: [RFC9110#5.5]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nX-Mecone-Nul: a\0b\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 400, forwarded: false}
+            - {status: 200, forwarded_headers: ["X-Mecone-Nul: a b"]}
+
+  - id: fields-line-without-colon-is-not-forwarded
+    title: A line in the header section that is not a field line is refused, not passed on
+    level: info
+    refs: [RFC9112#5]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nthis line is not a field\r\n\r\n"
+        expect:
+          status: 400
+          forwarded: false

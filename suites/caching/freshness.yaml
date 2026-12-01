@@ -84,11 +84,20 @@ tests:
           - "Cache-Control: max-age=1"
           - "Date: ${now}"
         body: short lived
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=1"
+          - "Date: ${now}"
+        body: "short lived, fetched again"
     steps:
       - arrange: true
+        respond_with: short-lived
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "short lived, fetched again"}
 
   - id: freshness-max-age-overrides-expires
     title: max-age wins over an Expires field that is further in the future
@@ -101,11 +110,21 @@ tests:
           - "Expires: ${now+1h}"
           - "Date: ${now}"
         body: max-age wins
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=1"
+          - "Expires: ${now+1h}"
+          - "Date: ${now}"
+        body: "max-age wins, fetched again"
     steps:
       - arrange: true
+        respond_with: conflicting
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "max-age wins, fetched again"}
 
   - id: freshness-s-maxage-overrides-max-age
     title: s-maxage wins over max-age in a shared cache
@@ -117,11 +136,20 @@ tests:
           - "Cache-Control: max-age=3600, s-maxage=1"
           - "Date: ${now}"
         body: s-maxage wins
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=3600, s-maxage=1"
+          - "Date: ${now}"
+        body: "s-maxage wins, fetched again"
     steps:
       - arrange: true
+        respond_with: conflicting
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "s-maxage wins, fetched again"}
 
   - id: freshness-invalid-expires-is-already-stale
     title: An Expires field that is not a valid HTTP-date means already expired
@@ -178,11 +206,20 @@ tests:
           - "Cache-Control: max-age=1, must-revalidate, stale-while-revalidate=300, stale-if-error=300"
           - "Date: ${now}"
         body: never stale
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=1, must-revalidate, stale-while-revalidate=300, stale-if-error=300"
+          - "Date: ${now}"
+        body: "never stale, fetched again"
     steps:
       - arrange: true
+        respond_with: guarded
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "never stale, fetched again"}
 
   - id: freshness-proxy-revalidate-when-stale
     title: proxy-revalidate stops a shared cache from serving a stale response
@@ -194,11 +231,20 @@ tests:
           - "Cache-Control: max-age=1, proxy-revalidate, stale-while-revalidate=300"
           - "Date: ${now}"
         body: never stale in a shared cache
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=1, proxy-revalidate, stale-while-revalidate=300"
+          - "Date: ${now}"
+        body: "never stale in a shared cache, fetched again"
     steps:
       - arrange: true
+        respond_with: guarded
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "never stale in a shared cache, fetched again"}
 
   - id: freshness-unrecognized-directive-ignored
     title: An unrecognized cache directive does not extend a freshness lifetime
@@ -210,11 +256,20 @@ tests:
           - "Cache-Control: max-age=1, mecone-ext=3600"
           - "Date: ${now}"
         body: the extension means nothing
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=1, mecone-ext=3600"
+          - "Date: ${now}"
+        body: "the extension means nothing, fetched again"
     steps:
       - arrange: true
+        respond_with: extended
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "the extension means nothing, fetched again"}
 
   - id: freshness-immutable-expires-with-freshness
     title: immutable does not keep a response usable once it is stale
@@ -226,11 +281,20 @@ tests:
           - "Cache-Control: max-age=1, immutable"
           - "Date: ${now}"
         body: frozen while fresh
+      refreshed:
+        headers:
+          - "Cache-Control: max-age=1, immutable"
+          - "Date: ${now}"
+        body: "frozen while fresh, fetched again"
     steps:
       - arrange: true
+        respond_with: frozen
         expect: {forwarded: true}
       - wait: 2s
-      - expect: {forwarded: true}
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
+      - respond_with: refreshed
+        expect: {forwarded: true, body: "frozen while fresh, fetched again"}
 
   - id: freshness-future-expires-is-reused
     title: A response with a future Expires time can be reused while fresh
@@ -258,12 +322,19 @@ tests:
       fresh:
         headers: ["Cache-Control: max-age=3600"]
         body: check before reuse
+      refreshed:
+        headers: ["Cache-Control: max-age=3600"]
+        body: "check before reuse, fetched again"
     steps:
       - arrange: true
+        respond_with: fresh
         expect: {forwarded: true}
       - wait: 1s
+      # the response is checked as well as the origin: a cache that answers from storage and
+      # contacts the origin in the background still has not given the client a current response
       - headers: ["Cache-Control: max-age=0"]
-        expect: {forwarded: true}
+        respond_with: refreshed
+        expect: {forwarded: true, body: "check before reuse, fetched again"}
 
   - id: freshness-request-min-fresh-is-honored
     title: A cache can honor min-fresh when too little freshness remains
@@ -310,3 +381,540 @@ tests:
           status: 200
           body: the first value stands
           forwarded: false
+
+  - id: freshness-age-grows-while-stored
+    title: The Age of a reused response counts the time it has spent in storage
+    level: must
+    refs: [RFC9111#4.2.3, RFC9111#5.1]
+    requires: [storage-reuse-fresh]
+    responses:
+      fresh:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Date: ${now}"
+        body: aging in storage
+    steps:
+      - arrange: true
+      - wait: 2s
+      - expect:
+          forwarded: false
+          headers: ["Age: ~^([2-9]|[1-9][0-9]+)$"]
+
+  - id: freshness-age-includes-upstream-age
+    title: The Age of a reused response includes the Age it arrived with
+    level: must
+    refs: [RFC9111#4.2.3, RFC9111#5.1]
+    requires: [storage-reuse-fresh]
+    responses:
+      aged:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Age: 100"
+          - "Date: ${now}"
+        body: already a hundred seconds old
+    steps:
+      - arrange: true
+      - expect:
+          forwarded: false
+          headers: ["Age: ~^[1-9][0-9]{2,}$"]
+
+  - id: freshness-old-date-counts-as-age
+    title: A response whose Date is older than its max-age is already stale
+    level: must
+    refs: [RFC9111#4.2.3]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=60"
+          - "Date: ${now-1h}"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=60"
+          - "Date: ${now-1h}"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-past-expires-is-stale
+    title: A response whose Expires has passed is not reused
+    level: must
+    refs: [RFC9111#5.3, RFC9111#4.2.1]
+    responses:
+      first:
+        headers:
+          - "Expires: ${now-1h}"
+          - "Date: ${now}"
+        body: the first response
+      second:
+        headers:
+          - "Expires: ${now-1h}"
+          - "Date: ${now}"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-expires-equal-to-date-is-stale
+    title: An Expires equal to Date gives the response no freshness lifetime
+    level: must
+    refs: [RFC9111#4.2.1, RFC9111#5.3]
+    responses:
+      first:
+        headers:
+          - "Expires: ${now}"
+          - "Date: ${now}"
+        body: the first response
+      second:
+        headers:
+          - "Expires: ${now}"
+          - "Date: ${now}"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-expires-is-measured-from-date
+    title: Freshness from Expires is counted from the response's Date, not from the cache's clock
+    level: must
+    refs: [RFC9111#4.2.1]
+    responses:
+      first:
+        headers:
+          - "Expires: ${now+1h}"
+          - "Date: ${now+2h}"
+        body: the first response
+      second:
+        headers:
+          - "Expires: ${now+1h}"
+          - "Date: ${now+2h}"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-overflowing-max-age-is-fresh
+    title: A max-age too large to represent is treated as very large, not as invalid
+    level: must
+    refs: [RFC9111#1.2.2]
+    requires: [storage-reuse-fresh]
+    responses:
+      forever:
+        headers: ["Cache-Control: max-age=99999999999999999999"]
+        body: fresh for longer than can be counted
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: fresh for longer than can be counted
+          forwarded: false
+
+  - id: freshness-uppercase-max-age-is-recognized
+    title: max-age is recognized whatever case it is written in
+    level: must
+    refs: [RFC9111#5.2]
+    requires: [storage-reuse-fresh]
+    responses:
+      shouted:
+        headers: ["Cache-Control: MAX-AGE=3600"]
+        body: fresh in any case
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: fresh in any case
+          forwarded: false
+
+  - id: freshness-non-integer-max-age-is-stale
+    title: A max-age that is not a whole number gives no freshness
+    level: should
+    refs: [RFC9111#4.2.1]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600.5"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600.5"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-valueless-max-age-is-stale
+    title: A max-age with no value gives no freshness
+    level: should
+    refs: [RFC9111#4.2.1]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-negative-max-age-is-stale
+    title: A negative max-age gives no freshness
+    level: should
+    refs: [RFC9111#4.2.1, RFC9111#1.2.2]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=-1"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=-1"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-request-max-age-limits-reuse
+    title: A cache can honor a request max-age that is shorter than the stored response's age
+    level: may
+    refs: [RFC9111#5.2.1.1]
+    responses:
+      first:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the first response
+      second:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - wait: 2s
+      - headers: ["Cache-Control: max-age=1"]
+        respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-request-max-stale-permits-stale
+    title: A cache can serve a stale response to a request that allows it with max-stale
+    level: may
+    refs: [RFC9111#5.2.1.2, RFC9111#4.2.4]
+    responses:
+      first:
+        headers: ["Cache-Control: max-age=1"]
+        body: the first response
+      second:
+        headers: ["Cache-Control: max-age=1"]
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - wait: 2s
+      # a cache that serves the stale response may still refresh it in the background, so what
+      # is checked is what the client got, not whether the origin heard about it
+      - headers: ["Cache-Control: max-stale=60"]
+        respond_with: second
+        expect:
+          status: 200
+          body: the first response
+
+  - id: freshness-must-revalidate-defeats-max-stale
+    title: must-revalidate stops a stale response from being served to a request that allows staleness
+    level: must
+    refs: [RFC9111#5.2.2.2, RFC9111#5.2.1.2]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=1, must-revalidate"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=1, must-revalidate"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: second
+        headers: ["Cache-Control: max-stale=60"]
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-must-revalidate-fails-closed
+    title: A stale must-revalidate response is not served when the origin cannot be reached
+    level: must
+    refs: [RFC9111#5.2.2.2]
+    responses:
+      guarded:
+        headers: ["Cache-Control: max-age=1, must-revalidate"]
+        body: never served stale
+      dropped:
+        disconnect: true
+    steps:
+      - arrange: true
+        respond_with: guarded
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: dropped
+        expect:
+          status: [500, 502, 503, 504]
+
+  - id: freshness-must-revalidate-failure-is-504
+    title: The error for a must-revalidate response that cannot be validated is 504
+    # 504 is what the specification suggests "unless another error status code is more
+    # applicable", and a dropped connection can fairly be called a 502; this only records the choice
+    level: info
+    refs: [RFC9111#5.2.2.2]
+    responses:
+      guarded:
+        headers: ["Cache-Control: max-age=1, must-revalidate"]
+        body: never served stale
+      dropped:
+        disconnect: true
+    steps:
+      - arrange: true
+        respond_with: guarded
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: dropped
+        expect:
+          status: 504
+
+  - id: freshness-no-cache-defeats-stale-if-error
+    title: no-cache prevents stale-if-error from replacing an origin error
+    level: must
+    refs: [RFC9111#4.2.4, RFC9111#5.2.2.4, RFC5861#4]
+    responses:
+      guarded:
+        headers: ["Cache-Control: max-age=1, no-cache, stale-if-error=300"]
+        body: stale body
+      broken:
+        status: 503
+        body: origin error
+    steps:
+      - arrange: true
+        respond_with: guarded
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: broken
+        expect: {status: 503, body: origin error, forwarded: true}
+
+  - id: freshness-proxy-revalidate-defeats-stale-if-error
+    title: proxy-revalidate prevents stale-if-error from replacing an origin error in a shared cache
+    level: must
+    refs: [RFC9111#4.2.4, RFC9111#5.2.2.8, RFC5861#4]
+    responses:
+      guarded:
+        headers: ["Cache-Control: max-age=1, proxy-revalidate, stale-if-error=300"]
+        body: stale body
+      broken:
+        status: 503
+        body: origin error
+    steps:
+      - arrange: true
+        respond_with: guarded
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: broken
+        expect: {status: 503, body: origin error, forwarded: true}
+
+  - id: freshness-disconnected-cache-serves-stale
+    title: A cache that cannot reach the origin serves the stale response it holds
+    level: info
+    refs: [RFC9111#4.2.4]
+    responses:
+      short-lived:
+        headers: ["Cache-Control: max-age=1"]
+        body: stale but all there is
+      dropped:
+        disconnect: true
+    steps:
+      - arrange: true
+        respond_with: short-lived
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: dropped
+        expect:
+          status: 200
+          body: stale but all there is
+
+  - id: freshness-heuristic-reuse-with-last-modified
+    title: A response with only Last-Modified to go on is reused on a heuristic
+    level: info
+    refs: [RFC9111#4.2.2]
+    responses:
+      undated:
+        headers: ["Last-Modified: ${now-240h}"]
+        body: no explicit freshness
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: no explicit freshness
+          forwarded: false
+
+  - id: freshness-heuristic-lifetime-is-short
+    title: A heuristic lifetime is a small fraction of the time since the response last changed
+    level: info
+    refs: [RFC9111#4.2.2]
+    responses:
+      first:
+        headers: ["Last-Modified: ${now-10s}"]
+        body: the first response
+      second:
+        headers: ["Last-Modified: ${now-10s}"]
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      # ten percent of ten seconds is one second; three is well past it
+      - wait: 3s
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-pragma-no-cache-request
+    title: A request carrying only the deprecated Pragma no-cache is not answered from storage
+    level: info
+    refs: [RFC9111#5.4]
+    responses:
+      first:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the first response
+      second:
+        headers: ["Cache-Control: max-age=3600"]
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - headers: ["Pragma: no-cache"]
+        respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: freshness-expires-in-rfc850-format-is-understood
+    title: An Expires written in the obsolete RFC 850 date format is understood
+    level: must
+    refs: [RFC9110#5.6.7, RFC9111#5.3]
+    requires: [freshness-future-expires-is-reused]
+    responses:
+      fresh:
+        headers:
+          - "Date: ${now}"
+          - "Expires: ${now+1h|rfc850}"
+        body: fresh by an RFC 850 date
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: fresh by an RFC 850 date
+          forwarded: false
+
+  - id: freshness-expires-in-asctime-format-is-understood
+    title: An Expires written in the obsolete asctime date format is understood
+    level: must
+    refs: [RFC9110#5.6.7, RFC9111#5.3]
+    requires: [freshness-future-expires-is-reused]
+    responses:
+      fresh:
+        headers:
+          - "Date: ${now}"
+          - "Expires: ${now+1h|asctime}"
+        body: fresh by an asctime date
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: fresh by an asctime date
+          forwarded: false
+
+  - id: freshness-rfc850-year-is-not-read-as-the-future
+    title: A two-digit year more than 50 years ahead is read as a year in the past
+    level: must
+    refs: [RFC9110#5.6.7]
+    responses:
+      first:
+        # read as 1994 this expired long ago; read as 2094 it would be fresh for decades
+        headers: ["Expires: Sunday, 06-Nov-94 08:49:37 GMT"]
+        body: the first response
+      second:
+        headers: ["Expires: Sunday, 06-Nov-94 08:49:37 GMT"]
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {status: 200, body: the first response, forwarded: true}
+      - respond_with: second
+        expect:
+          status: 200
+          body: the second response
+          forwarded: true
+
+  - id: freshness-reused-response-keeps-its-date
+    title: A response served from the cache carries the Date the origin sent with it
+    level: must
+    refs: [RFC9111#3.1, RFC9110#6.6.1]
+    requires: [storage-reuse-fresh]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: dated when the origin made it
+    steps:
+      - arrange: true
+        expect: {status: 200, forwarded: true, headers: [Date]}
+      - wait: 2s
+      - expect:
+          status: 200
+          forwarded: false
+          same_as: {step: 1, headers: [Date]}

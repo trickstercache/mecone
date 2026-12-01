@@ -43,6 +43,16 @@ const (
 	wantForwardedMismatches = 2
 )
 
+const (
+	failedStepA   = 4
+	failedStepB   = 5
+	failedStepC   = 6
+	firstObs      = 0
+	secondFailure = 1
+	laterStep     = 2
+	headerOne     = "1"
+)
+
 func TestEvaluate(t *testing.T) {
 	yes, no := true, false
 	body := "hello"
@@ -72,7 +82,7 @@ func TestEvaluate(t *testing.T) {
 		{
 			Status:  http.StatusPartialContent,
 			Header:  http.Header{age: {"3"}, "Cache-Control": {"max-age=60"}, "Etag": {`"v1"`}},
-			Trailer: http.Header{"X-Sum": {"1"}},
+			Trailer: http.Header{"X-Sum": {headerOne}},
 			Interim: []int{http.StatusContinue, http.StatusEarlyHints},
 			Body:    []byte("hello"),
 		},
@@ -90,11 +100,11 @@ func TestEvaluate(t *testing.T) {
 	for _, f := range fails {
 		steps = append(steps, f.Step)
 	}
-	if !slices.Equal(steps, []int{4, 5, 6}) {
+	if !slices.Equal(steps, []int{failedStepA, failedStepB, failedStepC}) {
 		t.Fatalf("failed steps = %v: %v", steps, fails)
 	}
-	if !strings.HasPrefix(fails[1].String(), "step 5: request failed") {
-		t.Errorf("String() = %q", fails[1].String())
+	if !strings.HasPrefix(fails[secondFailure].String(), "step 5: request failed") {
+		t.Errorf("String() = %q", fails[secondFailure].String())
 	}
 	if Verdict(fails) != results.Fail {
 		t.Errorf("verdict = %s", Verdict(fails))
@@ -130,7 +140,7 @@ func TestForwardedHeaderMismatch(t *testing.T) {
 		ForwardedHeaders:       []string{via},
 		ForwardedHeadersAbsent: []string{xHop},
 	}}}}
-	log := protocol.Log{{Step: arrangeStep, Header: http.Header{xHop: {"1"}}}}
+	log := protocol.Log{{Step: arrangeStep, Header: http.Header{xHop: {headerOne}}}}
 	if fails := Evaluate(tt, []Observation{{Status: http.StatusOK}}, log); len(fails) != wantForwardedMismatches {
 		t.Errorf("failures = %v", fails)
 	}
@@ -148,7 +158,7 @@ func TestTimingsNeverAffectOutcome(t *testing.T) {
 	tt := &testdef.Test{Steps: []*testdef.Step{{Expect: expectOK}, {Expect: expectOK}}}
 	obs := []Observation{{Status: http.StatusOK}, {Status: http.StatusNotFound}}
 	want := Evaluate(tt, obs, nil)
-	got := Evaluate(tt, []Observation{timed(obs[0]), timed(obs[1])}, nil)
+	got := Evaluate(tt, []Observation{timed(obs[firstObs]), timed(obs[secondFailure])}, nil)
 	if !slices.Equal(want, got) {
 		t.Fatalf("timings changed the failures: %v, want %v", got, want)
 	}
@@ -161,13 +171,13 @@ func TestVerdict(t *testing.T) {
 	if Verdict(nil) != results.Pass {
 		t.Error("no failures must pass")
 	}
-	if Verdict([]Failure{{Step: 2}, {Step: 1, Arrange: true}}) != results.Inconclusive {
+	if Verdict([]Failure{{Step: laterStep}, {Step: arrangeStep, Arrange: true}}) != results.Inconclusive {
 		t.Error("a failed arrange step must be inconclusive")
 	}
 }
 
 func TestMatchLineBadPattern(t *testing.T) {
-	if ok, msg := MatchLine("Age: ~[", http.Header{age: {"1"}}); ok || !strings.Contains(msg, "invalid pattern") {
+	if ok, msg := MatchLine("Age: ~[", http.Header{age: {headerOne}}); ok || !strings.Contains(msg, "invalid pattern") {
 		t.Errorf("MatchLine = %v, %q", ok, msg)
 	}
 }

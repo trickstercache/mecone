@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ import (
 
 const (
 	labelAlpha    = "Alpha Proxy"
+	headingAlpha  = labelAlpha + " " + versionNew
 	versionNew    = "2.0.0"
 	versionOld    = "1.9.0"
 	imageAlpha    = "example/alpha"
@@ -313,7 +315,7 @@ func TestMarkdownDescribedReport(t *testing.T) {
 		"| "+labelAlpha+" | - | 2.0.0 | ",
 		"|  | caching | - | ",
 		notesHeading, "- `b`: "+noteOnTest, "- suite `caching`: "+noteOnSuite,
-		"## "+labelAlpha+" 2.0.0", "- Image: example/alpha:2.0.0-alpine@sha256:new",
+		"## "+headingAlpha, "- Image: example/alpha:2.0.0-alpine@sha256:new",
 		"> **Note:** "+noteOnTarget, "- Note on `caching`: "+noteOnSuite,
 		"- Note on `b`: "+noteOnBravo,
 		"  - Note: "+noteOnTest,
@@ -322,7 +324,7 @@ func TestMarkdownDescribedReport(t *testing.T) {
 	mustPrecede(t, out, "> **Note:** "+sampleNotice, sinceHeading)
 	mustPrecede(t, out, sinceHeading, notesHeading)
 	// a note scoped to one target is not listed among the general ones
-	mustNotContain(t, before(t, out, "## "+labelAlpha+" 2.0.0"), noteOnTarget, noteOnBravo)
+	mustNotContain(t, before(t, out, "## "+headingAlpha), noteOnTarget, noteOnBravo)
 }
 
 func first2(rep, _ *results.Report) *results.Report {
@@ -350,7 +352,7 @@ func TestMarkdownBuildAndCorpusVariants(t *testing.T) {
 func TestTextDescribedReport(t *testing.T) {
 	rep, baseline := described()
 	out := textOf(t, rep, baseline)
-	mustContain(t, out, reportHeading, "Changes since "+baseLabel, "Previous version", labelAlpha+" 2.0.0",
+	mustContain(t, out, reportHeading, "Changes since "+baseLabel, "Previous version", headingAlpha,
 		"Notes: 4, printed in the Markdown report.")
 	// the terminal summary keeps to one row per target
 	mustNotContain(t, out, suiteLegacy)
@@ -365,7 +367,7 @@ func TestJSONDescribedReport(t *testing.T) {
 	}
 	mustContain(t, buf.String(), `"title": "`+reportHeading+`"`, `"score_changes": [`, `"differences": [`,
 		`"previous_version": "1.9.0"`, `"label": "`+labelAlpha+`"`, `"digest": "sha256:new"`, `"compares": "versions"`,
-		`"go": "go1.27.4"`, `"text": "`+noteOnTest+`"`)
+		`"go": "go1.27.4"`, strconv.Quote("text")+": "+strconv.Quote(noteOnTest))
 	buf.Reset()
 	if err := JSON(&buf, rep, nil); err != nil {
 		t.Fatal(err)

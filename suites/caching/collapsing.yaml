@@ -51,3 +51,54 @@ tests:
         expect:
           status: 304
           body: ""
+
+  - id: collapsing-uncacheable-responses-are-not-shared
+    title: Concurrent requests are not answered with one no-store response between them
+    level: must
+    refs: [RFC9111#3, RFC9111#5.2.2.5]
+    responses:
+      alpha:
+        headers: ["Cache-Control: no-store"]
+        body: for the first request alone
+        delay: 500ms
+      beta:
+        headers: ["Cache-Control: no-store"]
+        body: for the second request alone
+        delay: 500ms
+    steps:
+      # the origin takes long enough that the two requests are in flight together
+      - parallel: true
+        respond_with: alpha
+        expect:
+          forwarded: true
+          body: for the first request alone
+      - parallel: true
+        respond_with: beta
+        expect:
+          forwarded: true
+          body: for the second request alone
+
+  - id: collapsing-private-responses-are-not-shared
+    title: Concurrent requests are not answered with one private response between them
+    level: must
+    refs: [RFC9111#3, RFC9111#5.2.2.7]
+    responses:
+      alpha:
+        headers: ["Cache-Control: private, max-age=3600"]
+        body: for the first request alone
+        delay: 500ms
+      beta:
+        headers: ["Cache-Control: private, max-age=3600"]
+        body: for the second request alone
+        delay: 500ms
+    steps:
+      - parallel: true
+        respond_with: alpha
+        expect:
+          forwarded: true
+          body: for the first request alone
+      - parallel: true
+        respond_with: beta
+        expect:
+          forwarded: true
+          body: for the second request alone

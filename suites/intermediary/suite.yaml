@@ -1,4 +1,7 @@
 id: intermediary
 title: Intermediary Message Handling
 description: >-
-  What a proxy or gateway must do to the messages it forwards, per RFC 9110 sections 7.6 and 15.2.
+  What a proxy or gateway must add, remove, relay or leave alone in the messages it forwards,
+  whether their content arrives whole, and what it does when the origin fails or sends a message
+  that is not valid, per RFC 9110 sections 5, 6, 7.6, 7.7, 11.6, 15.2 and 15.6 and RFC 9112
+  sections 2 and 5 to 8.

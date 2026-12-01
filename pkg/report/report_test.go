@@ -116,6 +116,14 @@ type jsonReport struct {
 	Targets []jsonTarget `json:"targets"`
 }
 
+const (
+	halfPassed = 1
+	halfTotal  = 2
+
+	headingAlphaSection   = "## " + targetAlpha
+	headingPerfectSection = "## " + targetPerfect
+)
+
 func sampleRun() *results.Run {
 	r := func(id, suite string, level testdef.Level, o results.Outcome, msgs ...string) results.Result {
 		res := results.Result{
@@ -248,7 +256,7 @@ func TestWeightedScore(t *testing.T) {
 			t.Errorf("String(%v, %v, %v) = %q, want %q", c.must, c.should, c.may, got, c.display)
 		}
 	}
-	if (Tally{}).String() != "-" || (Tally{1, 2}).String() != "1/2 (50.0%)" {
+	if (Tally{}).String() != "-" || (Tally{halfPassed, halfTotal}).String() != "1/2 (50.0%)" {
 		t.Error("Tally.String")
 	}
 }
@@ -270,7 +278,7 @@ func TestMarkdownSingleTarget(t *testing.T) {
 		"`b` [h1] MUST, fail — [RFC9111#4](https://www.rfc-editor.org/rfc/rfc9111#section-4), "+
 			"[RFC9110#13.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1): step 2: nope",
 		"## Changes from baseline", "No outcomes changed.")
-	mustNotContain(t, out, "| Target |", "- Targets:", "## "+targetAlpha)
+	mustNotContain(t, out, "| Target |", "- Targets:", headingAlphaSection)
 }
 
 func TestMarkdownBaselineFallback(t *testing.T) {
@@ -301,12 +309,12 @@ func TestTargetSummarySortedByScore(t *testing.T) {
 	}
 	rep := report(sampleRun(), perfect)
 	md, text := markdownOf(t, rep, nil), textOf(t, rep, nil)
-	mdSummary := before(t, md, "## "+targetAlpha)
+	mdSummary := before(t, md, headingAlphaSection)
 	textSummary := before(t, text, divider+targetAlpha)
 	mustPrecede(t, mdSummary, "| "+targetPerfect+" | 100 |", "| "+targetAlpha+" | 56 |")
 	mustPrecede(t, textSummary, targetPerfect, targetAlpha)
 	// per-target sections keep catalog order
-	mustPrecede(t, md, "## "+targetAlpha, "## "+targetPerfect)
+	mustPrecede(t, md, headingAlphaSection, headingPerfectSection)
 	mustPrecede(t, text, divider+targetAlpha, divider+targetPerfect)
 }
 

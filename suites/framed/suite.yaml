@@ -1,0 +1,6 @@
+id: framed
+title: HTTP/2 and HTTP/3 Messages and Framing
+description: >-
+  How a proxy treats requests that are malformed as HTTP/2 or HTTP/3 messages, and HTTP/2 frames
+  that break the protocol's rules, per RFC 9113 and RFC 9114. Each request here is written frame
+  by frame, so it can be one that no client library would send.

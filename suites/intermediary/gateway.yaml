@@ -1,0 +1,94 @@
+group: gateway
+title: When the origin fails
+description: What a gateway tells its client, and what it does not do, when the origin does not answer.
+refs: [RFC9110#15.6.3]
+tests:
+  - id: gateway-upstream-disconnect-is-a-gateway-error
+    title: An origin that drops the connection is reported as 502 or 504
+    level: should
+    refs: [RFC9110#15.6.3, RFC9110#15.6.5]
+    responses:
+      dropped:
+        disconnect: true
+    steps:
+      - expect:
+          status: [502, 504]
+
+  - id: gateway-does-not-retry-non-idempotent-requests
+    title: A POST the origin dropped is not sent to the origin a second time
+    level: must
+    refs: [RFC9110#9.2.2]
+    responses:
+      dropped:
+        disconnect: true
+    steps:
+      # however the proxy reports the failure to its client, the origin must not have seen the
+      # POST twice. Not at all is acceptable: a proxy may refuse to contact an origin it has just
+      # seen fail
+      - method: POST
+        body: not safe to repeat
+        expect:
+          may_fail: true
+          forwarded_count: {max: 1}
+      # a retry made after the client was answered would still be a retry
+      - wait: 1s
+
+  - id: gateway-error-carries-date
+    title: A response the gateway generates itself carries a Date in the standard format
+    level: info
+    refs: [RFC9110#6.6.1, RFC9110#5.6.7]
+    responses:
+      dropped:
+        disconnect: true
+    steps:
+      - expect:
+          headers: ['Date: ~^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$']
+
+  - id: gateway-truncated-response-is-not-presented-as-complete
+    title: A response cut short of its declared length does not reach the client looking whole
+    level: must
+    refs: [RFC9112#8, RFC9112#6.3]
+    responses:
+      cut:
+        headers: ["Cache-Control: no-store"]
+        body_size: 20000
+        truncate_after: 5000
+    steps:
+      # the client may be told with an error status, or by its own response being cut off; what
+      # it must not get is a response that looks whole
+      - expect:
+          may_fail: true
+          status: [500, 502, 503, 504]
+
+  - id: gateway-truncated-chunked-response-is-not-presented-as-complete
+    title: A chunked response that never sends its last chunk does not reach the client looking whole
+    level: must
+    refs: [RFC9112#8, RFC9112#7.1]
+    responses:
+      cut:
+        headers: ["Cache-Control: no-store"]
+        body_size: 20000
+        chunk_size: 1000
+        truncate_after: 5000
+    steps:
+      - expect:
+          may_fail: true
+          status: [500, 502, 503, 504]
+
+  - id: gateway-oversized-response-field-is-relayed-or-refused
+    title: A very large response field from the origin is relayed whole, or answered with a gateway error
+    level: info
+    refs: [RFC9110#5.4, RFC9110#15.6.3]
+    # a proxy that cannot take the field in may count it against the origin, as it would a failure
+    isolated: true
+    responses:
+      wide:
+        headers:
+          - "Cache-Control: no-store"
+          - "X-Mecone-Wide: ${repeat:65536:a}end"
+        body: wide
+    steps:
+      - expect:
+          any_of:
+            - {status: 200, body: wide, headers: ["X-Mecone-Wide: ~^a+end$"]}
+            - {status: [500, 502, 503]}

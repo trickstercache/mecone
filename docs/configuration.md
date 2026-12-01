@@ -50,7 +50,7 @@ not it matches the default; a setting the command line left alone comes from the
 | `concurrency` | `-concurrency` | How many tests run at once, per target |
 | `target_concurrency` | *(none)* | How many targets are tested at once; default `10` |
 | `timeout` | `-timeout` | Per-request timeout, as a duration string such as `30s` |
-| `insecure` | `-insecure` | Skip TLS certificate verification of the proxy under test |
+| `insecure` | `-insecure` | Trust whatever certificate an `https` proxy under test presents; see below |
 
 Only a value that is actually set carries over: `concurrency: 0` and `insecure: false` are the
 same as leaving the field out. `-json`, `-yaml`, `-csv`, `-md` and `-format` have no file equivalent.
@@ -69,6 +69,13 @@ Setting `target_concurrency: 1` runs one proxy at a time. That is slower, but it
 timings from being affected by whatever else is running on the machine. It never changes the order
 of anything: a report lists its targets in catalog order however they were scheduled, and whichever
 one finished first.
+
+`insecure` is for a proxy whose certificate no authority vouches for, such as a self-signed one.
+It does not switch verification off. Before the tests start, Mecone connects once, takes the
+certificates the proxy presents, and from then on trusts exactly those and nothing else: every
+connection of the run is still verified, against what the proxy showed first. Where the
+certificate does not cover the address in the URL, it is verified against the first name it does
+cover. A certificate that has expired is refused even so.
 
 One caution on `protocols`: `h2` requires a TLS target, and Mecone always reaches a `docker:` or
 `process:` target over `http://`. Selecting `h2` for a catalog of managed targets fails those
@@ -126,6 +133,10 @@ Each entry in `targets:` is one proxy.
 | `proxy:` / `docker:` / `process:` | exactly one | How Mecone reaches the proxy, and whether it manages its lifecycle |
 | `readiness:` | no | How Mecone decides the proxy is serving |
 | `settle:` | no | A pause after the proxy reports ready, before its tests start, such as `250ms` |
+| `protocols` | no | The client protocols this target can be tested over, such as `[h1]` for a proxy with no HTTP/2. A run tests the target over those of its own protocols that are in this list; without it, over all of them. |
+| `h2c_listener` | no | `true` gives a managed target a second port, `${H2C_LISTEN_PORT}`, and sends `h2c` there. For a proxy that speaks HTTP/2 without TLS only on a listener configured for it; one that accepts it on its main listener needs nothing. |
+| `tls_listener` | no | `true` gives a managed target a TLS port, `${TLS_LISTEN_PORT}`, and a certificate issued for the run, and sends `h2` there. See [Testing over TLS](#testing-over-tls). |
+| `h3_listener` | no | `true` says the target also serves HTTP/3, over UDP on the TLS port and with the same certificate, and sends `h3` there. It needs `tls_listener`. |
 
 **Keep versions out of `name`.** A report is compared with an earlier one by matching targets
 on `name`, so `nginx` can be followed from one release to the next and `nginx-1.30` cannot. Put
@@ -152,7 +163,7 @@ An endpoint that is already running and that Mecone leaves alone.
 | Field | Required | Meaning |
 |---|---|---|
 | `url` | yes | Absolute `http` or `https` base URL of the proxy. `${...}` values are expanded. |
-| `insecure` | no | Skip TLS certificate verification for this target, as `-insecure` does for all of them |
+| `insecure` | no | Trust whatever certificate this target presents, as `-insecure` does for all of them |
 | `origin_port` | no | Port this target's origin binds. Without it the port is chosen fresh each run. |
 
 Mecone does not write the configuration of a proxy it does not manage, so such a proxy cannot
@@ -186,7 +197,7 @@ A container Mecone runs for the duration of the target's tests and stops afterwa
 | `env` | no | `KEY=value` strings, one per `--env`; expanded |
 | `volumes` | no | Raw `--volume` arguments, such as `cache:/var/cache/nginx`; expanded |
 | `pull` | no | `missing` (default), `always` or `never` |
-| `files` | no | Configuration files to render and mount read-only; see [Files](#files) |
+| `files` | no | Configuration files to render and copy into the container; see [Files](#files) |
 
 The container is started detached, named `mecone-<name>-<8 hex digits>`, and removed when it
 stops. On failure, the last 40 lines of `docker logs` are attached to the error.
@@ -245,7 +256,7 @@ client to proxy to origin — rather than just that a port is open.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `path` | `/_mecone/v1/info` | Path requested on the target's base URL; expanded |
+| `path` | `/_mecone/v2/info` | Path requested on the target's base URL; expanded |
 | `status` | `[200]` | Status codes that count as ready |
 | `timeout` | `30s` | How long to keep trying before the target is recorded as failed |
 | `interval` | `250ms` | Wait between attempts |
@@ -272,6 +283,11 @@ expanded before use. A name Mecone does not know is **left exactly as written**,
 | `${LISTEN_HOST}` | `127.0.0.1` | Everywhere; meaningful for a target Mecone manages |
 | `${LISTEN_PORT}` | The port a managed proxy must listen on | Everywhere; `0` for a `proxy:` target |
 | `${LISTEN_ADDR}` | `${LISTEN_HOST}:${LISTEN_PORT}` | Everywhere |
+| `${H2C_LISTEN_PORT}` | The port of a separate `h2c` listener | Managed targets with `h2c_listener: true`; `0` otherwise |
+| `${TLS_LISTEN_PORT}` | The port of the TLS listener | Managed targets with `tls_listener: true`; `0` otherwise |
+| `${TLS_CERT_FILE}` | The certificate issued for the target, followed by its authority's, in PEM | The same |
+| `${TLS_KEY_FILE}` | The certificate's private key, in PEM (PKCS #8) | The same |
+| `${TLS_PEM_FILE}` | The certificate and the key in one file, for a proxy that wants them together | The same |
 | `${ORIGIN_HOST}` | Host the target uses to reach its origin | Everywhere |
 | `${ORIGIN_PORT}` | Port of the target's origin | Everywhere |
 | `${ORIGIN_URL}` | `http://${ORIGIN_HOST}:${ORIGIN_PORT}` | Everywhere |
@@ -281,15 +297,46 @@ expanded before use. A name Mecone does not know is **left exactly as written**,
 
 `${LISTEN_PORT}` is a free port on `127.0.0.1`, found immediately before the target starts,
 except on a named docker network where it is `container_port`. A proxy that binds a port of its
-own choosing instead of this one will never be reached.
+own choosing instead of this one will never be reached. `${H2C_LISTEN_PORT}` is found the same
+way, and on a named docker network is the port after `container_port`.
+
+A second listener exists so that adding a protocol does not disturb what was already being
+measured: the proxy's main listener keeps the configuration it had, and HTTP/1.1 results stay
+comparable with earlier ones.
+
+### Testing over TLS
+
+`h2` is HTTP/2 negotiated by ALPN inside TLS, so a target tested over it needs a TLS listener
+and a certificate. With `tls_listener: true` Mecone makes both available for the run: a
+certificate authority created on the spot, and a certificate it issues for the target that is
+valid for `localhost`, `127.0.0.1` and the container's names. The authority's key is thrown away
+as soon as the certificate is signed. The files are copied into a container under
+`/etc/mecone-tls/`, or written under `tls/` in a process's working directory, and the three
+`${TLS_...}` variables name them. The client trusts that authority, and nothing else, when it
+talks to the target's TLS port, so the proxy's certificate is verified on every connection.
+
+```
+server {
+    listen ${TLS_LISTEN_PORT} ssl;
+    http2 on;
+    ssl_certificate ${TLS_CERT_FILE};
+    ssl_certificate_key ${TLS_KEY_FILE};
+    ...
+}
+```
+
+HTTP/3 needs nothing more from Mecone: a target with `h3_listener: true` binds the same port
+number over UDP, with the same files.
+
+A `proxy:` target that is already running is tested over `h2` or `h3` by giving it an `https` URL; with
+a certificate no authority vouches for, add `insecure: true`.
 
 `${CONFIG_FILE}` is resolved before any file is written, so a file's *content* can refer to it —
 useful for a proxy whose main configuration names a second file.
 
 ## Files
 
-A `files:` entry renders one configuration file for the target, with `${...}` expanded, into a
-temporary directory created for that run and deleted when the target stops.
+A `files:` entry renders one configuration file for the target, with `${...}` expanded.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -297,10 +344,13 @@ temporary directory created for that run and deleted when the target stops.
 | `content` | one of the two | The file's text, written inline |
 | `target` | yes | Where the target reads the file: an **absolute** path for `docker:`, a path **relative** to the working directory for `process:` |
 
-For a `docker:` target the rendered file is staged on this machine and bind-mounted at `target`
-read-only (`--volume <staged>:<target>:ro`). For a `process:` target it is written at that path
-inside `${WORKDIR}`, which is the directory the command runs in, so a relative `target:` resolves
-the way the command reads it.
+For a `docker:` target nothing is written on this machine. Mecone creates the container, copies
+the rendered files into it at each `target`, and only then starts it, so the proxy never runs
+without them. Inside the container the files belong to root and are readable by every user,
+whichever user the image runs its proxy as. For a `process:` target a file is written at that
+path inside `${WORKDIR}`, which is the directory the command runs in, so a relative `target:`
+resolves the way the command reads it; those files are readable by the user running Mecone only,
+and the directory is deleted when the target stops.
 
 Setting `workdir:` therefore moves the rendered files with it, and files written into a directory
 you chose stay there afterwards; only the temporary directory Mecone creates is deleted.
@@ -541,6 +591,20 @@ That writes a timestamped `report-<time>.yaml`, `report-<time>.csv` and `report-
 newest Trickster release alongside the one running on this machine; that catalog's own comments
 say how to set the local instance up. `make trickster-versions-test` does it for
 `catalogs/trickster-versions/`, which sets every Trickster 2.x release and `main` side by side.
+
+The catalog runs every test over HTTP/1.1, over HTTP/2 without TLS (`h2c`) and with it (`h2`),
+and over HTTP/3 (`h3`). HAProxy, Traefik, Envoy, Varnish and Trickster accept `h2c` on the
+listener they already had. Nginx and Traffic Server need it enabled per listener, so each has a
+second one beside the first. Every proxy with TLS of its own has a TLS listener as well, and
+Nginx, HAProxy, Traefik, Envoy and Trickster serve HTTP/3 on that port over UDP. Varnish has no
+TLS and is tested over HTTP/1.1 and `h2c`; Squid has no HTTP/2 and is tested over HTTP/1.1 only;
+the Traffic Server image is built without QUIC.
+
+`catalogs/upstream-h2/` holds the proxies that can speak HTTP/2 to their origin (Nginx, HAProxy,
+Traefik, Envoy and Trickster), each configured as in the industry-wide catalog except that it
+does. `make upstream-h2-test` runs it. It measures how a proxy translates between HTTP versions.
+Tests whose origin answers with bytes of its own need an HTTP/1.x connection from the proxy, and
+are skipped there.
 
 `make soti REPORT=<report file>` produces a published State of the Industry report from the same
 catalog and its report file, and `make soti-render REPORT=<report file>` renders one again from

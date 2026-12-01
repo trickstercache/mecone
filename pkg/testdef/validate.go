@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,6 +46,11 @@ const (
 	maxStatus        = 999
 
 	tcharPunctuation = "!#$%&'*+-.^_`|~"
+
+	// negation and patternMark open an expected value that must not match, and one that is a
+	// regular expression; "!~" combines them
+	negation    = "!"
+	patternMark = "~"
 )
 
 var idPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
@@ -60,6 +66,7 @@ func (t *Test) Validate() error {
 	errs = append(errs, t.validatePrerequisites()...)
 	errs = append(errs, t.validateResponses()...)
 	errs = append(errs, t.validateSteps()...)
+	errs = append(errs, t.validateAnyStep()...)
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("test %q: %w", t.ID, err)
 	}
@@ -113,10 +120,19 @@ func (t *Test) validateResponses() []error {
 	return errs
 }
 
+// validateStep checks a step by itself and then what it says about the rest of its test.
+func (t *Test) validateStep(index int, s *Step) []error {
+	errs := s.validate(t)
+	if s == nil {
+		return errs
+	}
+	return append(errs, t.validateReferences(index, s.Expect)...)
+}
+
 func (t *Test) validateSteps() []error {
 	var errs []error
 	for i, s := range t.Steps {
-		for _, err := range s.validate(t) {
+		for _, err := range t.validateStep(i, s) {
 			errs = append(errs, fmt.Errorf("step %d: %w", stepNumber(i), err))
 		}
 	}
@@ -143,6 +159,7 @@ func (r *Response) validate() []error {
 	}
 	errs = append(errs, checkLines("headers", r.Headers, sendLine)...)
 	errs = append(errs, checkLines("trailers", r.Trailers, sendLine)...)
+	errs = append(errs, r.validateBehaviors()...)
 	return append(errs, r.validateInterim()...)
 }
 
@@ -194,22 +211,48 @@ func (s *Step) validateWait() []error {
 }
 
 func (s *Step) sendsRequest() bool {
-	return s.Parallel || s.Method != unset || s.Path != unset || s.Query != unset || s.Body != unset || len(s.Headers) > none ||
-		s.RespondWith != unset || s.Arrange || s.Expect != nil
+	return s.IsRaw() || s.WritesFrames() || s.Parallel || s.Arrange || s.Over != unset || s.Expect != nil || s.RespondWith != unset || s.addressesRequest() || s.hasContent()
 }
 
-func (s *Step) validateRequest(t *Test) []error {
+func (s *Step) addressesRequest() bool {
+	return s.Method != unset || s.Path != unset || s.Query != unset || len(s.Headers) > none
+}
+
+func (s *Step) hasContent() bool {
+	return s.Body != unset || s.BodySize != none || s.Chunked || len(s.Trailers) > none
+}
+
+// validateMeans checks how a request is sent: over which protocol, with which method.
+func (s *Step) validateMeans() []error {
 	var errs []error
+	if _, err := proto.Parse(string(s.Over)); s.Over != unset && err != nil {
+		errs = append(errs, fmt.Errorf("over: %w", err))
+	}
 	if s.Method != unset && !validToken(s.Method) {
 		errs = append(errs, fmt.Errorf("method %q is not a valid token", s.Method))
 	}
+	return errs
+}
+
+// validateAddress checks where a request goes and how: its protocol, method, path and query.
+func (s *Step) validateAddress() []error {
+	errs := s.validateMeans()
 	if s.Path != unset && !validPath(s.Path) {
 		errs = append(errs, fmt.Errorf("path %q must start with / and contain no '?', '#' or spaces", s.Path))
+	}
+	if err := protocol.CheckTemplates(s.Path + s.Query); err != nil {
+		errs = append(errs, fmt.Errorf("path and query: %w", err))
 	}
 	if strings.ContainsAny(s.Query, "# ") {
 		errs = append(errs, fmt.Errorf("query %q must not contain '#' or spaces", s.Query))
 	}
+	return errs
+}
+
+func (s *Step) validateRequest(t *Test) []error {
+	errs := slices.Concat(s.validateAddress(), s.validateRaw(t), s.validateFrames(t))
 	errs = append(errs, checkLines("headers", s.Headers, sendLine)...)
+	errs = append(errs, s.validateContent()...)
 	errs = append(errs, s.validateRespondWith(t)...)
 	if s.Expect != nil {
 		errs = append(errs, s.Expect.validate()...)
@@ -230,10 +273,27 @@ func (s *Step) validateRespondWith(t *Test) []error {
 }
 
 func (e *Expect) validate() []error {
-	errs := e.validateStatus()
-	if e.Forwarded != nil && !*e.Forwarded && e.hasForwardedHeaders() {
-		errs = append(errs, errors.New("forwarded header expectations contradict forwarded: false"))
+	errs := e.validateOwn()
+	for i, alt := range e.AnyOf {
+		if alt == nil || len(alt.AnyOf) > none {
+			errs = append(errs, fmt.Errorf("any_of[%d]: an alternative must be an expectation with no any_of of its own", i))
+			continue
+		}
+		for _, err := range alt.validateOwn() {
+			errs = append(errs, fmt.Errorf("any_of[%d]: %w", i, err))
+		}
 	}
+	return errs
+}
+
+// validateOwn checks everything about the expectation except its alternatives.
+func (e *Expect) validateOwn() []error {
+	errs := e.validateStatus()
+	if e.Forwarded != nil && !*e.Forwarded && e.hasForwardedDetails() {
+		errs = append(errs, errors.New("expectations about the forwarded request contradict forwarded: false"))
+	}
+	errs = append(errs, e.validateForwarded()...)
+	errs = append(errs, e.validateObserved()...)
 	errs = append(errs, checkLines("expect headers", e.Headers, expectLine)...)
 	errs = append(errs, checkLines("expect trailers", e.Trailers, expectLine)...)
 	errs = append(errs, checkLines("expect forwarded_headers", e.ForwardedHeaders, expectLine)...)
@@ -257,8 +317,36 @@ func (e *Expect) validateStatus() []error {
 	return errs
 }
 
-func (e *Expect) hasForwardedHeaders() bool {
-	return len(e.ForwardedHeaders) > none || len(e.ForwardedHeadersAbsent) > none
+func (e *Expect) hasForwardedDetails() bool {
+	return len(e.ForwardedHeaders)+len(e.ForwardedHeadersAbsent)+len(e.ForwardedMethod) > none || e.ForwardedTarget != unset || e.hasForwardedContent() ||
+		(e.ForwardedCount != nil && e.ForwardedCount.Min != nil && *e.ForwardedCount.Min > none)
+}
+
+func (e *Expect) validateForwarded() []error {
+	var errs []error
+	for _, m := range e.ForwardedMethod {
+		if !validToken(m) {
+			errs = append(errs, fmt.Errorf("forwarded_method %q is not a valid token", m))
+		}
+	}
+	if err := checkPattern("forwarded_target", e.ForwardedTarget); err != nil {
+		errs = append(errs, err)
+	}
+	errs = append(errs, checkCount("forwarded_count", e.ForwardedCount)...)
+	return append(errs, checkCount("unsolicited_count", e.UnsolicitedCount)...)
+}
+
+func checkCount(field string, c *Count) []error {
+	switch {
+	case c == nil:
+		return nil
+	case (c.Min != nil && *c.Min < none) || (c.Max != nil && *c.Max < none):
+		return []error{fmt.Errorf("%s must not be negative", field)}
+	case c.Min != nil && c.Max != nil && *c.Min > *c.Max:
+		return []error{fmt.Errorf("%s has a min above its max", field)}
+	default:
+		return nil
+	}
 }
 
 type lineKind int
@@ -303,7 +391,8 @@ func checkLine(line string, kind lineKind) error {
 }
 
 func checkPattern(line, value string) error {
-	pattern, isPattern := strings.CutPrefix(value, "~")
+	// a leading "!" negates the match and says nothing about whether a pattern follows
+	pattern, isPattern := strings.CutPrefix(strings.TrimPrefix(value, negation), patternMark)
 	if !isPattern {
 		return nil
 	}
@@ -313,8 +402,14 @@ func checkPattern(line, value string) error {
 	return nil
 }
 
+// validPath accepts a path the client can send exactly as written, which rules out one whose
+// percent-encoding does not parse.
 func validPath(path string) bool {
-	return strings.HasPrefix(path, "/") && !strings.ContainsAny(path, "?# ")
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?# ") {
+		return false
+	}
+	_, err := url.Parse(path)
+	return err == nil
 }
 
 func inRange(v, lo, hi int) bool {

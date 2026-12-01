@@ -1,0 +1,191 @@
+# Report file for the second of the two Q4 2026 State of the Industry reports.
+# `make soti REPORT=soti/2026-q4-soti-part2.yaml` tests the catalog and writes the report;
+# `make soti-render REPORT=soti/2026-q4-soti-part2.yaml` renders it again after an edit here.
+#
+# Generate it on the machine that generated part 1, so that the images are the ones part 1 tested.
+
+title: State of the Industry Report - Q4 2026, part 2 - expanded tests
+catalog: ../catalogs/industry-wide/mecone.yaml
+
+output:
+  report: 2026-q4-soti-part2.md
+  data: data/2026-q4-part2.yaml
+
+corpus:
+  label: Q4 2026 tests
+
+baseline:
+  data: data/2026-q4-part1.yaml
+  label: 2026 Q4 part 1
+  compares: tests
+
+introduction: |
+  This is the second of two State of the Industry reports for Q4 2026. It tests the same product
+  versions as part 1, image for image, with a much larger set of tests, so every change in a
+  score below comes from the measurement and not from the products. Part 1 is where to look for
+  what changed in the products since Q3.
+
+  Part 1 ran 117 tests over HTTP/1.1. This report runs 461, over HTTP/1.1, HTTP/2 with and
+  without TLS, and HTTP/3, wherever a product supports them. The new tests cover what a proxy
+  does to the messages it forwards, whether content crosses it intact, how it handles origin
+  responses and client requests that are malformed or written for HTTP/1.0, HTTP/2 framing, and
+  the newer caching specifications. Many of them are sent by a client that writes a request byte
+  for byte or frame by frame, because the requests that matter most here are the ones no
+  ordinary client can send.
+
+  A lower score here does not mean a product got worse. It means it was asked more questions.
+  The table of changes lists each product, then each of its suites. "Change" is the difference in
+  score, in points, from part 1. A suite with no part 1 score is new in this report.
+
+  Three things about the measurement itself changed between the two parts, and each is the
+  subject of a note below: eleven of the Q3 tests were corrected, each test now uses connections
+  of its own, and each proxy has listeners for the protocols added. Run with the finished
+  harness, the Q3 tests give the outcomes part 1 reported.
+
+  This configuration was run several times before the run reported here. The notes name the few
+  tests whose outcome was seen to differ between runs.
+
+notes:
+  - text: >-
+      Each proxy runs with its default settings, as in part 1, with one addition: a listener for
+      each protocol it was not already serving. HAProxy, Traefik, Envoy, Varnish and Trickster
+      accept HTTP/2 without TLS on the listener they had; Nginx and Traffic Server have a second
+      listener for it. Every product with TLS of its own has a TLS listener, with a certificate
+      issued for the run, and Nginx, HAProxy, Traefik, Envoy and Trickster serve HTTP/3 there.
+      The listener part 1 tested is configured exactly as it was. Varnish is tested without TLS,
+      Squid over HTTP/1.1 only, and Traffic Server without HTTP/3, which its image does not
+      include.
+  - text: >-
+      In part 1 every test of a target shared one pool of connections. Each test now has
+      connections of its own, so a request a proxy never answers, or a connection it leaves
+      unusable, can only affect the test that used it. Tests whose origin misbehaves on purpose
+      run one at a time after all the others, since a proxy that sees its origin fail may refuse
+      to contact it for a while.
+  - tests:
+      - freshness-immutable-expires-with-freshness
+      - freshness-max-age-overrides-expires
+      - freshness-must-revalidate-when-stale
+      - freshness-proxy-revalidate-when-stale
+      - freshness-request-max-age-zero-forces-reuse-check
+      - freshness-s-maxage-overrides-max-age
+      - freshness-stale-response-is-revalidated
+      - freshness-unrecognized-directive-ignored
+    text: >-
+      Corrected since part 1. This test used to check only that the origin was contacted, which
+      a cache that serves a stale response while revalidating in the background passes or fails
+      by chance. It now checks the response the client received.
+  - tests:
+      - validation-revalidates-stale-with-etag
+      - validation-revalidates-stale-with-last-modified
+    text: >-
+      Corrected since part 1. A cache may revalidate in the background after answering, and this
+      test read the origin's record before that request could arrive. It now waits for it.
+  - tests: [storage-method-in-cache-key]
+    text: >-
+      Corrected since part 1, where it was stricter than RFC 9111 requires. It no longer fails a
+      cache that answers a HEAD by fetching the whole response and reuses that for a later GET;
+      it checks that the GET is given the content. A new test, storage-head-is-forwarded-as-head,
+      records which caches do that, without scoring it.
+  - targets: [squid]
+    text: >-
+      Tested from Canonical's ubuntu/squid image, which packages Squid 7.2. The Squid project's
+      own newest release is 7.8. Squid is configured as an accelerator for one site, which is
+      what makes it a reverse proxy at all, and several results follow from that rather than
+      from Squid: it gives every request the same site name, so it accepts a request with a
+      missing, repeated or invalid Host and does not keep hosts apart in its cache. With default
+      settings it also does not forward Authorization to the origin.
+  - targets: [squid]
+    tests: [cache-status-identifies-the-cache]
+    text: >-
+      This varied in part 1 because each run's container had a random host name, which Squid
+      uses, unquoted, as its name in Cache-Status. Containers now have a fixed host name, and
+      the outcome no longer varies.
+  - targets: [varnish]
+    text: >-
+      With default settings Varnish serves a stale response for up to ten seconds while it
+      revalidates in the background. The corrected freshness tests fail for it every time; in
+      part 1 they passed about two times in three. Varnish also ends the client's response
+      early when the origin's response has trailer fields, which several tests meet.
+  - targets: [envoy]
+    text: >-
+      The unanswered requests reported in part 1 were traced to one exchange: a range request
+      answered from Envoy's cache. Over HTTP/1.1 it is left unanswered when another request
+      shares its connection, which in part 1 held up whichever tests came next. Each test now
+      has connections of its own, so nothing else is affected. Over HTTP/2 and HTTP/3 the
+      response to such a request never finishes, and the four tests that ask for one time out. Envoy answers 426 to any HTTP/1.0 request; declining HTTP/1.0 is
+      allowed, so it is recorded once, by http10-request-is-served, and the other HTTP/1.0 tests
+      are skipped for it.
+  - targets: [trafficserver]
+    tests: [storage-scheme-in-cache-key]
+    text: >-
+      This follows from the test configuration, which maps every request to the origin with one
+      rule. Traffic Server's cache key is the mapped URL, which is then the same for http and
+      https.
+  - targets: [nginx, squid, trickster-rpc]
+    tests: [storage-host-in-cache-key]
+    text: >-
+      For Nginx this is the default cache key, which names the upstream and not the requested
+      host. For Squid it follows from the accelerator configuration described above.
+  - tests:
+      - no-vary-search-ignored-parameter-is-not-in-the-key
+      - no-vary-search-key-order-is-ignored
+      - no-vary-search-other-parameters-stay-in-the-key
+      - no-vary-search-unparseable-field-changes-nothing
+    text: >-
+      No-Vary-Search is still an Internet-Draft. Only published standards are scored, so this is
+      reported as an observation and does not count towards any score.
+  - suites: [proxy-status]
+    text: >-
+      No product tested emits Proxy-Status, so every test here beyond the first is skipped.
+  - suites: [http1]
+    text: >-
+      The requests in this suite are written to the proxy byte for byte, and the replies are read
+      by a parser that accepts nothing the grammar does not allow. The origin behind the proxy
+      is an ordinary HTTP server, which limits two tests: it cannot tell a folded request line
+      that the proxy unfolded from one it forwarded as it came, and it rejects a bare CR or NUL
+      itself, so a proxy that forwards one passes when the origin's refusal comes back through it.
+  - suites: [framed]
+    text: >-
+      The requests in this suite are written frame by frame. The tests of malformed messages run
+      over HTTP/2 and HTTP/3, whose rules for them are the same. The tests of framing are about
+      HTTP/2's own frames. Squid has no HTTP/2 and is not tested here.
+  - tests: [framed-messages-request-trailers-are-accepted]
+    targets: [trafficserver]
+    text: >-
+      This outcome varies from run to run. Over HTTP/2 without TLS, in one run of three, Traffic
+      Server sent the request's trailer section to the origin as part of its content.
+  - tests: [http10-expect-continue-is-ignored]
+    targets: [trafficserver]
+    text: >-
+      This outcome varies from run to run: in one run of five Traffic Server relayed a 100
+      Continue to an HTTP/1.0 client.
+  - tests: [h2-framing-settings-flood-is-tolerated]
+    targets: [envoy]
+    text: >-
+      This outcome varies from run to run: in one run of three Envoy closed the connection.
+  - tests:
+      - freshness-must-revalidate-fails-closed
+      - upstream-empty-reason-phrase-is-accepted
+      - upstream-garbage-is-a-gateway-error
+    targets: [nginx]
+    text: >-
+      Over HTTP/3 this outcome was seen to differ between two runs. These tests run alone, after
+      an origin failure that Nginx remembers for some seconds, and it does not always forget it
+      in the time it is given.
+  - tests: [freshness-must-revalidate-fails-closed]
+    targets: [haproxy]
+    text: >-
+      Over HTTP/3 this outcome was seen to differ between two runs.
+  - tests: [framed-messages-missing-method-is-rejected]
+    targets: [envoy]
+    text: >-
+      Over HTTP/3 this outcome was seen to differ between two runs.
+  - tests: [validation-304-updates-stored-fields]
+    targets: [varnish]
+    text: >-
+      This outcome was seen to differ between two runs.
+  - tests: [upstream-garbage-is-a-gateway-error]
+    targets: [trafficserver]
+    text: >-
+      This outcome was seen to differ between two runs: given an origin reply that is not HTTP,
+      Traffic Server sometimes answers at once and sometimes not until the client gives up.

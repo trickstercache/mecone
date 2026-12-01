@@ -22,7 +22,7 @@ flowchart LR
   end
   C -- "/t/{id}/... test traffic" --> P
   P -- "forwarded test traffic" --> O
-  C -. "/_mecone/v1/... control plane<br/>(direct, or through the proxy)" .-> O
+  C -. "/_mecone/v2/... control plane<br/>(direct, or through the proxy)" .-> O
 ```
 
 ## Test lifecycle
@@ -32,7 +32,7 @@ sequenceDiagram
   participant C as client
   participant P as proxy under test
   participant O as origin
-  C->>O: PUT /_mecone/v1/scripts/{id} (responses + step map)
+  C->>O: PUT /_mecone/v2/scripts/{id} (responses + step map)
   loop each step
     C->>P: GET /t/{id}/... with Mecone-Step: n
     alt the proxy forwards
@@ -42,10 +42,10 @@ sequenceDiagram
     end
     P->>C: response
   end
-  C->>O: GET /_mecone/v1/logs/{id}
+  C->>O: GET /_mecone/v2/logs/{id}
   O->>C: what the origin received
   C-->>C: judge every step, produce an outcome
-  C->>O: DELETE /_mecone/v1/scripts/{id}
+  C->>O: DELETE /_mecone/v2/scripts/{id}
 ```
 
 1. The client creates a random 128-bit **test ID** for each (test, client protocol) pair. All
@@ -63,19 +63,19 @@ sequenceDiagram
 
 ## Control plane
 
-The control plane is versioned JSON over HTTP under `/_mecone/v1/`. Every control response
+The control plane is versioned JSON over HTTP under `/_mecone/v2/`. Every control response
 carries `Cache-Control: no-store`, so it can safely go through the proxy under test when the
 client can't reach the origin directly (`client -control` omitted).
 
 | Method and path | Body | Result |
 |---|---|---|
-| `GET /_mecone/v1/info` | | `Info`: tool name, version, protocol version, listeners |
-| `PUT /_mecone/v1/scripts/{id}` | `Script` | `204`; replaces any existing script and log for the ID |
-| `DELETE /_mecone/v1/scripts/{id}` | | `204`; removes the script and its log |
-| `GET /_mecone/v1/logs/{id}` | | `Log`: the requests the origin received for the ID |
+| `GET /_mecone/v2/info` | | `Info`: tool name, version, protocol version, listeners |
+| `PUT /_mecone/v2/scripts/{id}` | `Script` | `204`; replaces any existing script and log for the ID |
+| `DELETE /_mecone/v2/scripts/{id}` | | `204`; removes the script and its log |
+| `GET /_mecone/v2/logs/{id}` | | `Log`: the requests the origin received for the ID |
 
 The client refuses an origin whose `Info.Protocol` differs from its own. Any incompatible
-change to the documents in `pkg/protocol` must bump `protocol.Version` and the `v1` path
+change to the documents in `pkg/protocol` must bump `protocol.Version` and the `v2` path
 segment. Scripts decode strictly (unknown fields are rejected), so version skew fails loudly.
 Abandoned scripts expire after 30 minutes, and each test's log is capped at 1000 entries.
 
@@ -106,21 +106,53 @@ The origin (`pkg/origin`) behaves like a well-behaved HTTP server unless a test 
   first, so those requests get the whole representation.
 - **Extras.** 1xx interim responses, trailers, a pause before the response (`delay`), and
   aborting the connection (`disconnect`).
-- **Dates.** Header values may use `${now}`, `${now+1h}` or `${now-90s}`. These render as
-  IMF-fixdate when the response is built.
+- **Framing.** A response can go out in pieces with pauses between them (`chunk_size`,
+  `chunk_delay`), compressed (`encoding: gzip`), without a `Date` field (`omit_date`), or cut
+  short after part of its body (`truncate_after`).
+- **Raw responses.** With `raw`, the origin takes the connection away from its HTTP server and
+  writes the test's bytes to it unchanged, then closes it. This is the only way to send what a
+  correct server never would: a malformed message, or one framed the way HTTP/1.0 framed them.
+- **Templates.** Header values may use `${now}`, `${now+1h}` or `${now-90s}`, which render as
+  IMF-fixdate when the response is built, or as an obsolete date format when asked
+  (`${now|rfc850}`); `${repeat:N:text}` for long values; and `${test_path}` for the test's URL.
+- **Request content.** The origin reads the content of every request before answering and
+  records its length, a digest, its first 4 KiB, and any trailers, along with the HTTP version
+  the request arrived in and the fields as the proxy sent them.
 - **Defaults.** A missing status means `200`, and a missing `Content-Type` means
   `text/plain; charset=utf-8`.
 
-Listeners: cleartext serves HTTP/1.1 and h2c; TLS serves HTTP/1.1 and HTTP/2. The protocol each
+Listeners: cleartext serves HTTP/1.1 and h2c; TLS serves HTTP/1.1 and HTTP/2; a QUIC listener,
+when one is asked for, serves HTTP/3 with the same certificate. The protocol each
 request arrived on is logged, so results record which protocol the proxy used upstream.
 
 ## The client
 
-The client (`pkg/client`) builds one transport per client protocol (`pkg/proto`). Transports
+The client (`pkg/client`) builds one transport per client protocol (`pkg/proto`): Go's own for
+HTTP/1.1 and HTTP/2, and `quic-go`'s for HTTP/3. Transports
 never follow redirects, never negotiate compression, and ignore proxy environment variables,
 so every response the checker sees is exactly what the proxy sent. The client captures 1xx
 responses (via `httptrace`), trailers, the negotiated protocol and transport errors. A proxy
 that resets a connection fails the test rather than crashing the harness.
+
+**Raw steps.** A step may give its request as bytes. Those go to `pkg/rawhttp`, a client that
+writes exactly what it is given to a connection of its own and reads the replies with a parser
+that repairs nothing: it records a bare line feed, a folded field line, whitespace before a
+colon, both kinds of framing at once, a malformed chunk, and anything that arrives after the last
+reply. This is the only way to send a request no client library will produce, and the only way to
+see what a library would have hidden in the answer.
+
+**Frame steps.** For HTTP/2 a step may describe frames instead, which go to `pkg/rawh2`: it
+writes each as described, using only the framer and header compression of `golang.org/x/net`,
+and reports what the proxy did with the stream and the connection. For HTTP/3, `pkg/rawh3` does
+the same for the frames the two protocols share, over QUIC streams from `quic-go`.
+
+**One set of connections per test.** Each job gets a client of its own and closes its connections
+when it ends. A request the proxy never answers, or a connection it leaves unusable, can then
+only affect the test that used it, not whichever test happened to pick that connection up next.
+
+**Disruptive tests run last, alone.** A test whose origin drops a connection, cuts a response
+short or sends a raw response can make a proxy answer other requests with errors for a while. Those tests, and any that require them, wait until
+every ordinary job has finished and then run one at a time.
 
 **Scheduling.** Every (test, protocol) pair is a job. Jobs run concurrently, bounded by
 `-concurrency`. A job with `requires` first waits for the jobs it depends on and only then takes
@@ -224,7 +256,7 @@ the catalog put it. Every renderer — the terminal summary, Markdown, JSON, YAM
 slice in order, so all five agree.
 
 **Readiness before tests.** `pkg/target` starts the container or process, then polls the target
-until it answers — by default fetching `/_mecone/v1/info` *through the proxy*, which proves the
+until it answers — by default fetching `/_mecone/v2/info` *through the proxy*, which proves the
 whole client-proxy-origin path works before a single test runs. A test failure therefore means
 something about the proxy's behavior, not that the run started too early.
 
@@ -250,24 +282,14 @@ Every request step records what it cost the client: time to first byte, total ti
 reading the body, whether the connection was reused, and the bytes read. The client collects
 these with `httptrace` as it sends the request it was going to send anyway.
 
-These numbers are **reported only**. Judging and scoring never look at them — no outcome, pass
-rate or score depends on a timing — and the only thing that reads them back is the CSV writer.
-A proxy is not scored for being fast, and a slow machine does not lower a score. They are there to explain a result — a `total_ms` that
-matches a test's `delay` says the response came from the origin — and to watch for drift
-between runs.
-
-`-csv` writes one row per request step, across every target in the report, for analysis outside
-Mecone:
-
-```text
-run_started,target,target_url,client_proto,origin_proto,suite,group,test,refs,level,outcome,
-step,method,path,status,forwarded,conn_reused,ttfb_ms,total_ms,bytes,error,note
-```
-
-A result that made no requests still gets one row, and so does a target that could not be tested
-(outcome `error`, with the reason). `mecone report -csv` produces the same file from a saved
-results JSON, since the timings are kept in the results. `-yaml` writes the same full results
-record as `-json`, as YAML.
+These numbers are **reported**, and nothing reads them to judge or score: no pass rate or score
+depends on how fast a proxy is, and a slow machine does not lower a score. The one exception is
+a test that sets an `elapsed` bound on a step, which is how a requirement that is itself about
+time gets tested, such as answering from a stale response without waiting for the origin. Such a
+bound is written far from what either behavior produces, so it separates the two behaviors and
+not two machines. Apart from that, the timings are there to explain a result — a `total_ms`
+that matches a test's `delay` says the response came from the origin — and to watch for drift
+between runs. The CSV writer is the only other thing that reads them back.
 
 ## Package map
 
@@ -294,9 +316,8 @@ documents, so the test format can change without touching deployed origins.
 ## Extending Mecone
 
 - **New tests** need only YAML; see [writing-tests.md](writing-tests.md).
-- **New expectation kinds** (for example, asserting the forwarded request count, or checking
-  multipart bodies) go in `testdef.Expect`, with validation in `testdef` and evaluation in
-  `pkg/check`.
+- **New expectation kinds** (for example, checking multipart bodies) go in `testdef.Expect`, with
+  validation in `testdef` and evaluation in `pkg/check`.
 - **New origin behaviors** go in `protocol.Response` (a wire change: bump the protocol version
   if it's incompatible), `testdef.Response`, the conversion in `testdef/script.go`, and
   `origin/respond.go`.

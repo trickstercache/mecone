@@ -7,6 +7,12 @@ http:
       entryPoints:
         - web
       service: origin
+    mecone-tls:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - websecure
+      service: origin
+      tls: {}
 
   services:
     origin:
@@ -14,3 +20,14 @@ http:
         passHostHeader: true
         servers:
           - url: "${ORIGIN_URL}"
+
+# the certificate Mecone issues for the run
+tls:
+  certificates:
+    - certFile: ${TLS_CERT_FILE}
+      keyFile: ${TLS_KEY_FILE}
+  stores:
+    default:
+      defaultCertificate:
+        certFile: ${TLS_CERT_FILE}
+        keyFile: ${TLS_KEY_FILE}

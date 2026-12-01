@@ -3,8 +3,10 @@
 # enabled where the open-source build has one. The goal is an honest measurement of each proxy as
 # configured, not a ranking.
 
+# Every test runs over HTTP/1.1, over HTTP/2 without TLS and with it, and over HTTP/3. A target
+# is tested over the ones it has a listener for, and says so itself when it cannot speak one.
 run:
-  protocols: [h1]
+  protocols: [h1, h2c, h2, h3]
   concurrency: 8
   timeout: 30s
 
@@ -19,6 +21,9 @@ targets:
   - name: nginx
     label: Nginx
     version: "1.30.8"
+    h2c_listener: true
+    tls_listener: true
+    h3_listener: true
     docker:
       image: nginx
       tag: "1.30.8-alpine"
@@ -31,6 +36,8 @@ targets:
   - name: haproxy
     label: HAProxy
     version: "3.4.8"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: haproxy
       tag: "3.4.8-alpine"
@@ -43,6 +50,8 @@ targets:
   - name: traefik
     label: Traefik
     version: "3.8.0"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: traefik
       tag: "v3.8.0"
@@ -57,6 +66,8 @@ targets:
   - name: envoy
     label: Envoy
     version: "1.40.2"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: envoyproxy/envoy
       tag: "v1.40.2"
@@ -69,6 +80,8 @@ targets:
   - name: varnish
     label: Varnish
     version: "9.1.0"
+    # Varnish has no TLS of its own, so HTTP/2 is tested without it
+    protocols: [h1, h2c]
     docker:
       image: varnish
       tag: "9.1.0"
@@ -83,6 +96,8 @@ targets:
   - name: squid
     label: Squid
     version: "7.2"
+    # Squid has no HTTP/2
+    protocols: [h1]
     docker:
       image: ubuntu/squid
       tag: "7.2-26.04_stable"
@@ -95,6 +110,8 @@ targets:
   - name: trafficserver
     label: Apache Traffic Server
     version: "10.2.1"
+    h2c_listener: true
+    tls_listener: true
     docker:
       image: trafficserver/trafficserver
       tag: "10.2.1"
@@ -104,12 +121,16 @@ targets:
           target: /opt/etc/trafficserver/records.yaml
         - source: conf/trafficserver-remap.config
           target: /opt/etc/trafficserver/remap.config
+        - source: conf/trafficserver-ssl-multicert.config
+          target: /opt/etc/trafficserver/ssl_multicert.config
 
   # newest Trickster release, pinned exactly: the rolling "2" tag would re-test whatever a machine
   # pulled last
   - name: trickster-rp
     label: Trickster (proxy, no cache)
     version: "2.2.2"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.2"
@@ -122,6 +143,8 @@ targets:
   - name: trickster-rpc
     label: Trickster (cache)
     version: "2.2.2"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.2"

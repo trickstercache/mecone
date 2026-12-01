@@ -1,0 +1,205 @@
+group: content
+title: Message content
+description: Whether the content of requests and responses crosses the proxy whole and unchanged, however it is framed or encoded.
+refs: [RFC9110#6.4]
+tests:
+  - id: content-post-reaches-the-origin-intact
+    title: The content of a POST reaches the origin unchanged
+    level: must
+    refs: [RFC9110#6.4, RFC9112#6.3]
+    steps:
+      - method: POST
+        headers: ["Content-Type: application/octet-stream"]
+        body: exactly these bytes, and no others
+        expect:
+          status: 200
+          forwarded_method: POST
+          forwarded_body: exactly these bytes, and no others
+          forwarded_body_intact: true
+
+  - id: content-large-request-is-complete
+    title: Request content larger than a flow-control window reaches the origin whole
+    level: must
+    refs: [RFC9112#6.3, RFC9113#5.2]
+    steps:
+      - method: PUT
+        headers: ["Content-Type: application/octet-stream"]
+        body_size: 262144
+        expect:
+          status: 200
+          forwarded_body_intact: true
+
+  - id: content-unsized-request-is-complete
+    title: Request content sent without a declared length reaches the origin whole
+    level: must
+    refs: [RFC9112#7.1, RFC9112#6.3]
+    steps:
+      # over HTTP/1.1 this is the chunked transfer coding, which every recipient has to be able
+      # to read; whether the proxy forwards it chunked or with a length is its own business
+      - method: POST
+        headers: ["Content-Type: application/octet-stream"]
+        body_size: 20000
+        chunked: true
+        expect:
+          status: 200
+          forwarded_body_intact: true
+
+  - id: content-request-with-trailers-is-accepted
+    title: A chunked request that ends with trailer fields is accepted, and its content forwarded whole
+    level: must
+    refs: [RFC9112#7.1, RFC9112#7.1.2]
+    steps:
+      # the proxy may discard the trailers; it has to be able to read a message that has them
+      - method: POST
+        body: content before the trailers
+        chunked: true
+        trailers: ["Mecone-Checksum: abc123"]
+        expect:
+          status: 200
+          forwarded_body: content before the trailers
+
+  - id: content-request-trailers-stay-out-of-the-header-section
+    title: A trailer field sent after request content is not turned into a header field
+    level: must
+    refs: [RFC9110#6.5.1]
+    requires: [content-request-with-trailers-is-accepted]
+    steps:
+      - method: POST
+        body: content before the trailers
+        chunked: true
+        trailers: ["Mecone-Checksum: abc123"]
+        expect:
+          status: 200
+          forwarded_headers_absent: [Mecone-Checksum]
+
+  - id: content-request-trailers-are-relayed
+    title: A trailer field sent after request content reaches the origin as a trailer
+    level: info
+    refs: [RFC9110#6.5.1]
+    requires: [content-request-trailers-stay-out-of-the-header-section]
+    steps:
+      - method: POST
+        headers: ["TE: trailers"]
+        body: content before the trailers
+        chunked: true
+        trailers: ["Mecone-Checksum: abc123"]
+        expect:
+          status: 200
+          forwarded_trailers: ["Mecone-Checksum: abc123"]
+
+  - id: content-empty-post-keeps-its-length
+    title: A POST with no content reaches the origin saying its length is zero
+    level: info
+    refs: [RFC9110#8.6]
+    steps:
+      - method: POST
+        expect:
+          status: 200
+          forwarded_method: POST
+          forwarded_body_size: 0
+          forwarded_headers: ["Content-Length: 0"]
+
+  - id: content-get-with-content-is-forwarded
+    title: Content sent with a GET reaches the origin
+    level: info
+    refs: [RFC9110#9.3.1]
+    steps:
+      - body: content on a GET
+        expect:
+          status: 200
+          forwarded_method: GET
+          forwarded_body: content on a GET
+
+  - id: content-large-response-is-complete
+    title: Response content larger than a flow-control window arrives whole
+    level: must
+    refs: [RFC9112#6.3, RFC9113#5.2]
+    responses:
+      large:
+        headers: ["Cache-Control: no-store"]
+        body_size: 1048576
+    steps:
+      - expect:
+          status: 200
+          body_of: large
+
+  - id: content-chunked-response-is-complete
+    title: A response the origin sends in chunks arrives whole
+    level: must
+    refs: [RFC9112#7.1]
+    responses:
+      pieces:
+        headers: ["Cache-Control: no-store"]
+        body_size: 100000
+        chunk_size: 8192
+    steps:
+      - expect:
+          status: 200
+          body_of: pieces
+
+  - id: content-slow-response-is-complete
+    title: A response that arrives a piece at a time, with pauses, is delivered whole
+    level: must
+    refs: [RFC9112#7.1]
+    responses:
+      slow:
+        headers: ["Cache-Control: no-store"]
+        body_size: 5000
+        chunk_size: 1000
+        chunk_delay: 300ms
+    steps:
+      - expect:
+          status: 200
+          body_of: slow
+
+  - id: content-encoded-response-decodes-to-the-original
+    title: Content the origin compressed arrives intact, still compressed or correctly decompressed
+    level: must
+    refs: [RFC9110#8.4.1, RFC9110#7.7]
+    responses:
+      zipped:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Type: text/plain; charset=utf-8"
+        body_size: 20000
+        encoding: gzip
+    steps:
+      - headers: ["Accept-Encoding: gzip"]
+        expect:
+          status: 200
+          content_of: zipped
+
+  - id: content-no-transform-encoded-response-is-untouched
+    title: Compressed content marked no-transform arrives byte for byte as the origin sent it
+    level: must
+    refs: [RFC9110#7.7, RFC9111#5.2.2.6]
+    responses:
+      zipped:
+        headers:
+          - "Cache-Control: no-transform, no-store"
+          - "Content-Type: text/plain; charset=utf-8"
+        body_size: 20000
+        encoding: gzip
+    steps:
+      - headers: ["Accept-Encoding: gzip"]
+        expect:
+          status: 200
+          headers: ["Content-Encoding: gzip"]
+          body_of: zipped
+
+  - id: content-compressed-by-the-proxy-decodes-to-the-original
+    title: Content the proxy chooses to compress decompresses to what the origin sent
+    level: must
+    refs: [RFC9110#8.4.1, RFC9110#7.7]
+    responses:
+      compressible:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Type: text/html; charset=utf-8"
+        body_size: 20000
+    steps:
+      # a proxy that leaves the content alone passes too: there is then nothing to decode
+      - headers: ["Accept-Encoding: gzip"]
+        expect:
+          status: 200
+          content_of: compressible

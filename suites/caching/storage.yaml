@@ -143,9 +143,9 @@ tests:
       - expect: {forwarded: true}
 
   - id: storage-method-in-cache-key
-    title: A stored response to one method is not reused for another
+    title: What was stored for a HEAD request does not answer a GET
     level: must
-    refs: [RFC9111#4]
+    refs: [RFC9111#4, RFC9110#9.3.2]
     responses:
       cacheable:
         headers: ["Cache-Control: max-age=3600"]
@@ -154,7 +154,22 @@ tests:
       - arrange: true
         method: HEAD
         expect: {forwarded: true}
-      - expect: {forwarded: true}
+      # the GET must get the content. Whether the origin is asked again is left open: a cache
+      # that fetched the whole response to answer the HEAD may reuse it, and one that stored only
+      # the HEAD response has nothing to answer a GET with
+      - expect: {status: 200, body: stored under one method}
+
+  - id: storage-head-is-forwarded-as-head
+    title: A HEAD request reaches the origin as HEAD rather than being fetched as GET
+    level: info
+    refs: [RFC9110#9.3.2, RFC9111#4]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored under one method
+    steps:
+      - method: HEAD
+        expect: {forwarded: true, forwarded_method: HEAD}
 
   - id: storage-target-uri-in-cache-key
     title: A stored response is not reused for a different target URI
@@ -269,3 +284,542 @@ tests:
           status: 301
           headers: ["Location: /new-place"]
           forwarded: false
+
+  - id: storage-428-is-never-stored
+    title: A 428 response is never stored, whatever freshness it claims
+    level: must
+    refs: [RFC6585#3]
+    responses:
+      first:
+        status: 428
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the first response
+      second:
+        status: 428
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {status: 428, forwarded: true}
+      - respond_with: second
+        expect:
+          status: 428
+          forwarded: true
+          body: the second response
+
+  - id: storage-429-is-never-stored
+    title: A 429 response is never stored, whatever freshness it claims
+    level: must
+    refs: [RFC6585#4]
+    responses:
+      first:
+        status: 429
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the first response
+      second:
+        status: 429
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {status: 429, forwarded: true}
+      - respond_with: second
+        expect:
+          status: 429
+          forwarded: true
+          body: the second response
+
+  - id: storage-431-is-never-stored
+    title: A 431 response is never stored, whatever freshness it claims
+    level: must
+    refs: [RFC6585#5]
+    responses:
+      first:
+        status: 431
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the first response
+      second:
+        status: 431
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {status: 431, forwarded: true}
+      - respond_with: second
+        expect:
+          status: 431
+          forwarded: true
+          body: the second response
+
+  - id: storage-511-is-never-stored
+    title: A 511 response is never stored, whatever freshness it claims
+    level: must
+    refs: [RFC6585#6]
+    responses:
+      first:
+        status: 511
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the first response
+      second:
+        status: 511
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {status: 511, forwarded: true}
+      - respond_with: second
+        expect:
+          status: 511
+          forwarded: true
+          body: the second response
+
+  - id: storage-must-understand-with-unknown-status
+    title: must-understand keeps a cache from storing a status code it does not understand
+    level: must
+    refs: [RFC9111#3, RFC9111#5.2.2.3]
+    responses:
+      first:
+        status: 599
+        headers:
+          - "Cache-Control: must-understand, max-age=3600"
+        body: the first response
+      second:
+        status: 599
+        headers:
+          - "Cache-Control: must-understand, max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {status: 599, forwarded: true}
+      - respond_with: second
+        expect:
+          status: 599
+          forwarded: true
+          body: the second response
+
+  - id: storage-unknown-method-is-not-stored
+    title: A response to a method the cache does not understand is not stored
+    level: must
+    refs: [RFC9111#3]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        method: MECONE
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        method: MECONE
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: storage-directive-names-are-case-insensitive
+    title: no-store is honored whatever case it is written in
+    level: must
+    refs: [RFC9111#5.2, RFC9111#5.2.2.5]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: NO-STORE, max-age=3600"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: NO-STORE, max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: storage-private-is-case-insensitive
+    title: private is honored whatever case it is written in
+    level: must
+    refs: [RFC9111#5.2, RFC9111#5.2.2.7]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: Private, max-age=3600"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: Private, max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: storage-no-store-among-empty-list-members
+    title: no-store is honored when empty list members surround it
+    level: must
+    refs: [RFC9110#5.6.1.2, RFC9111#5.2.2.5]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: , ,no-store,, max-age=3600"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: , ,no-store,, max-age=3600"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: storage-private-field-is-not-shared
+    title: A field that private names is not served from a shared cache
+    level: must
+    refs: [RFC9111#5.2.2.7]
+    responses:
+      with-secret:
+        headers:
+          - 'Cache-Control: private="X-Mecone-Secret", max-age=3600'
+          - "X-Mecone-Secret: for one user only"
+        body: mostly shareable
+      without-secret:
+        headers: ['Cache-Control: private="X-Mecone-Secret", max-age=3600']
+        body: mostly shareable
+    steps:
+      - arrange: true
+        respond_with: with-secret
+        expect: {forwarded: true}
+      # the cache may reuse the rest of the response or fetch it again; either way the named
+      # field must not come back out of storage
+      - respond_with: without-secret
+        expect:
+          status: 200
+          headers_absent: [X-Mecone-Secret]
+
+  - id: storage-no-cache-field-is-not-reused
+    title: A field that no-cache names is not served from storage without validation
+    level: must
+    refs: [RFC9111#5.2.2.4]
+    responses:
+      with-field:
+        headers:
+          - 'Cache-Control: no-cache="X-Mecone-Secret", max-age=3600'
+          - "X-Mecone-Secret: needs validation"
+        body: mostly reusable
+      without-field:
+        headers: ['Cache-Control: no-cache="X-Mecone-Secret", max-age=3600']
+        body: mostly reusable
+    steps:
+      - arrange: true
+        respond_with: with-field
+        expect: {forwarded: true}
+      - respond_with: without-field
+        expect:
+          status: 200
+          headers_absent: [X-Mecone-Secret]
+
+  - id: storage-query-in-cache-key
+    title: A stored response is not reused for a request with a different query
+    level: must
+    refs: [RFC9111#4, RFC9110#7.1]
+    responses:
+      first:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored under the first query
+      second:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched for the second query
+    steps:
+      - arrange: true
+        query: v=1
+        respond_with: first
+        expect: {forwarded: true}
+      - query: v=2
+        respond_with: second
+        expect:
+          forwarded: true
+          body: fetched for the second query
+
+  - id: storage-host-in-cache-key
+    title: A stored response is not reused for the same path on a different host
+    level: must
+    refs: [RFC9111#4, RFC9110#7.1, RFC9110#7.2]
+    responses:
+      first:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored for the first host
+      second:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched for the second host
+    steps:
+      # a proxy that refuses a host it was not configured for leaves this test inconclusive
+      - arrange: true
+        headers: ["Host: alpha.mecone.test"]
+        respond_with: first
+        expect: {status: 200, forwarded: true}
+      - headers: ["Host: beta.mecone.test"]
+        respond_with: second
+        expect:
+          forwarded: true
+          body: fetched for the second host
+
+  - id: storage-get-answers-head
+    title: A stored response to GET can answer a HEAD request
+    level: may
+    refs: [RFC9111#4, RFC9110#9.3.2]
+    requires: [storage-reuse-fresh]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored by a GET
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - method: HEAD
+        expect:
+          status: 200
+          body: ""
+          forwarded: false
+
+  - id: storage-authorized-with-must-revalidate
+    title: must-revalidate lets a shared cache reuse a response to an authorized request
+    level: may
+    refs: [RFC9111#3.5, RFC9111#5.2.2.2]
+    responses:
+      authorized-revalidate:
+        headers: ["Cache-Control: must-revalidate, max-age=3600"]
+        body: shareable while fresh
+    steps:
+      - arrange: true
+        headers: ["Authorization: Basic bWVjb25lOnRlc3Q="]
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: shareable while fresh
+          forwarded: false
+
+  - id: storage-post-with-content-location-serves-get
+    title: A fresh POST response that names its own target in Content-Location can answer a later GET
+    level: may
+    refs: [RFC9110#9.3.3, RFC9111#4]
+    responses:
+      created:
+        headers:
+          - "Cache-Control: max-age=3600"
+          # a relative reference resolves against the target, so this names the target itself
+          - "Content-Location: resource"
+        body: the resource as it now stands
+    steps:
+      - arrange: true
+        method: POST
+        path: /resource
+        body: an update
+        expect: {status: 200, forwarded: true}
+      - path: /resource
+        expect:
+          status: 200
+          body: the resource as it now stands
+          forwarded: false
+
+  - id: storage-explicitly-fresh-410
+    title: An explicitly fresh 410 response can be reused
+    level: may
+    refs: [RFC9111#3, RFC9110#15.5.11]
+    responses:
+      gone:
+        status: 410
+        headers: ["Cache-Control: max-age=3600"]
+        body: gone for good
+    steps:
+      - arrange: true
+        expect: {status: 410, forwarded: true}
+      - expect:
+          status: 410
+          body: gone for good
+          forwarded: false
+
+  - id: storage-explicitly-fresh-204
+    title: An explicitly fresh 204 response can be reused
+    level: may
+    refs: [RFC9111#3, RFC9110#15.3.5]
+    responses:
+      empty:
+        status: 204
+        headers: ["Cache-Control: max-age=3600"]
+    steps:
+      - arrange: true
+        expect: {status: 204, forwarded: true}
+      - expect:
+          status: 204
+          forwarded: false
+
+  - id: storage-explicitly-fresh-308
+    title: An explicitly fresh 308 response can be reused
+    level: may
+    refs: [RFC9111#3, RFC9110#15.4.9]
+    responses:
+      moved:
+        status: 308
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Location: /new-place"
+    steps:
+      - arrange: true
+        expect: {status: 308, forwarded: true}
+      - expect:
+          status: 308
+          headers: ["Location: /new-place"]
+          forwarded: false
+
+  - id: storage-explicitly-fresh-302
+    title: A 302 response, not cacheable by default, can be reused when it is explicitly fresh
+    level: may
+    refs: [RFC9111#3, RFC9110#15.4.3]
+    responses:
+      found:
+        status: 302
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Location: /for-now"
+    steps:
+      - arrange: true
+        expect: {status: 302, forwarded: true}
+      - expect:
+          status: 302
+          headers: ["Location: /for-now"]
+          forwarded: false
+
+  - id: storage-set-cookie-response-is-reused
+    title: A cacheable response that sets a cookie is reused like any other
+    level: info
+    refs: [RFC9111#7.3]
+    responses:
+      cookied:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Set-Cookie: mecone=1; Path=/"
+        body: cacheable with a cookie
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: cacheable with a cookie
+          forwarded: false
+
+  - id: storage-large-response-is-reused-whole
+    title: A large stored response is served whole
+    level: must
+    refs: [RFC9111#3.3, RFC9112#6.3]
+    requires: [storage-reuse-fresh]
+    responses:
+      large:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 1048576
+    steps:
+      - arrange: true
+        expect: {status: 200, forwarded: true}
+      - expect:
+          status: 200
+          forwarded: false
+          body_of: large
+
+  - id: storage-incomplete-response-is-not-reused-as-complete
+    title: A response cut short on its way into the cache is not later served as if it were whole
+    level: must
+    refs: [RFC9111#3.3, RFC9112#8]
+    responses:
+      cut:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 20000
+        truncate_after: 5000
+      whole:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 20000
+    steps:
+      - arrange: true
+        respond_with: cut
+        expect: {may_fail: true}
+      # whatever the cache kept of the first response, a plain request gets the whole
+      # representation, or is told that the origin could not be reached
+      - respond_with: whole
+        expect:
+          any_of:
+            - {status: 200, body_of: whole}
+            - {status: [500, 502, 503, 504]}
+
+  - id: storage-incomplete-chunked-response-is-not-reused-as-complete
+    title: A chunked response that never finished is not later served as if it were whole
+    level: must
+    refs: [RFC9111#3.3, RFC9112#8]
+    responses:
+      cut:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 20000
+        chunk_size: 1000
+        truncate_after: 5000
+      whole:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 20000
+    steps:
+      - arrange: true
+        respond_with: cut
+        expect: {may_fail: true}
+      - respond_with: whole
+        expect:
+          any_of:
+            - {status: 200, body_of: whole}
+            - {status: [500, 502, 503, 504]}
+
+  - id: storage-scheme-in-cache-key
+    title: A response stored for an http URI does not answer the https URI of the same name
+    level: must
+    refs: [RFC9111#4, RFC9110#4.2.2, RFC9110#7.1]
+    protocols: [h2]
+    responses:
+      plain:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored over http
+      secure:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched over https
+    steps:
+      # the two requests name the same host and path, so the scheme is all that tells them apart
+      - arrange: true
+        over: h1
+        headers: ["Host: scheme.mecone.test"]
+        respond_with: plain
+        expect: {status: 200, body: stored over http, forwarded: true}
+      - headers: ["Host: scheme.mecone.test"]
+        respond_with: secure
+        expect:
+          status: 200
+          body: fetched over https

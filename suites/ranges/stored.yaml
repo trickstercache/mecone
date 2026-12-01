@@ -71,3 +71,175 @@ tests:
       - headers: ["Range: bytes=5000-6000"]
         expect:
           status: [200, 416]
+
+  - id: ranges-stored-partial-is-not-served-as-complete
+    title: A stored part of a response does not answer a request for all of it
+    level: must
+    refs: [RFC9111#3.3]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600", 'ETag: "p1"']
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        headers: ["Range: bytes=0-4"]
+        expect: {status: 206, body: "01234", forwarded: true}
+      - expect:
+          status: 200
+          body: 0123456789abcdefghij
+
+  - id: ranges-stored-different-range-is-not-confused
+    title: A stored range does not answer a request for a different range
+    level: must
+    refs: [RFC9111#3.3, RFC9110#14.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600", 'ETag: "p2"']
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        headers: ["Range: bytes=0-4"]
+        expect: {status: 206, body: "01234", forwarded: true}
+      - headers: ["Range: bytes=5-9"]
+        expect:
+          status: 206
+          headers: ["Content-Range: bytes 5-9/20"]
+          body: "56789"
+
+  - id: ranges-stored-adjacent-range-gets-its-own-bytes
+    title: A range that completes what is stored is answered with that range, not with what was stored
+    level: must
+    refs: [RFC9110#14.2, RFC9110#15.3.7, RFC9111#3.4]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600", 'ETag: "p6"']
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        headers: ["Range: bytes=0-9"]
+        expect: {status: 206, body: "0123456789", forwarded: true}
+      # with this the cache holds every byte; the client still asked only for the second half
+      - headers: ["Range: bytes=10-19"]
+        expect:
+          status: 206
+          headers: ["Content-Range: bytes 10-19/20"]
+          body: abcdefghij
+
+  - id: ranges-stored-first-bytes
+    title: A range at the start is served from a stored complete response
+    level: may
+    refs: [RFC9110#14.1.2, RFC9110#15.3.7]
+    requires: [storage-reuse-fresh]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+      - headers: ["Range: bytes=0-4"]
+        expect:
+          status: 206
+          forwarded: false
+          headers: ["Content-Range: bytes 0-4/20"]
+          body: "01234"
+
+  - id: ranges-stored-middle
+    title: A range in the middle is served from a stored complete response
+    level: may
+    refs: [RFC9110#14.1.2, RFC9110#15.3.7]
+    requires: [storage-reuse-fresh]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+      - headers: ["Range: bytes=5-9"]
+        expect:
+          status: 206
+          forwarded: false
+          headers: ["Content-Range: bytes 5-9/20"]
+          body: "56789"
+
+  - id: ranges-stored-if-range-match
+    title: A Range with a matching If-Range is served from a stored complete response
+    level: may
+    refs: [RFC9110#13.1.5]
+    requires: [storage-reuse-fresh]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600", 'ETag: "p3"']
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+      - headers: ["Range: bytes=0-4", 'If-Range: "p3"']
+        expect:
+          status: 206
+          forwarded: false
+          headers: ["Content-Range: bytes 0-4/20"]
+          body: "01234"
+
+  - id: ranges-stored-partial-answers-contained-range
+    title: A stored range answers a request for a smaller range inside it
+    level: info
+    refs: [RFC9111#3.3]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600", 'ETag: "p4"']
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        headers: ["Range: bytes=0-9"]
+        expect: {status: 206, body: "0123456789", forwarded: true}
+      - headers: ["Range: bytes=2-4"]
+        expect:
+          status: 206
+          forwarded: false
+          headers: ["Content-Range: bytes 2-4/20"]
+          body: "234"
+
+  - id: ranges-stored-combines-partials
+    title: Stored ranges that together cover a response answer a request for all of it
+    level: info
+    refs: [RFC9111#3.4]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600", 'ETag: "p5"']
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        headers: ["Range: bytes=0-9"]
+        expect: {status: 206, body: "0123456789", forwarded: true}
+      - arrange: true
+        headers: ["Range: bytes=10-19"]
+        expect: {status: 206, body: abcdefghij}
+      - expect:
+          status: 200
+          body: 0123456789abcdefghij
+          forwarded: false
+
+  - id: ranges-stored-multiple-ranges-carry-the-right-bytes
+    title: A request for two ranges of a stored response gets those ranges, each part holding the bytes it claims, or the whole
+    level: must
+    refs: [RFC9110#14.6, RFC9110#15.3.7.2, RFC9111#3.3]
+    responses:
+      long:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 4096
+        ranges: true
+    steps:
+      - arrange: true
+        expect: {status: 200, forwarded: true}
+      - headers: ["Range: bytes=0-9,3000-3009"]
+        expect:
+          any_of:
+            - {status: 206, body_parts_of: long, body_parts: 2}
+            - {status: 200, body_of: long}

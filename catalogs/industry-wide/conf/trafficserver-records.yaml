@@ -2,7 +2,8 @@
 # default, including the cache's own heuristics and its 256M on-disk store.
 records:
   http:
-    server_ports: ${LISTEN_PORT}
+    # the second port speaks HTTP/2 without TLS and the third speaks TLS; the first is as it was
+    server_ports: ${LISTEN_PORT} ${H2C_LISTEN_PORT}:proto=http2 ${TLS_LISTEN_PORT}:ssl
   url_remap:
     # forward the client's Host rather than the remapped origin's
     pristine_host_hdr: 1

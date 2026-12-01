@@ -141,3 +141,208 @@ tests:
           status: 200
           body: both fields match
           forwarded: false
+
+  - id: vary-asterisk-in-a-list-never-matches
+    title: A Vary that lists an asterisk among other fields is never reused
+    level: must
+    refs: [RFC9111#4.1]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select, *"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select, *"
+        body: the second response
+    steps:
+      - arrange: true
+        headers: ["X-Mecone-Select: alpha"]
+        respond_with: first
+        expect: {forwarded: true}
+      - headers: ["X-Mecone-Select: alpha"]
+        respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: vary-absent-in-both-requests-matches
+    title: A field named in Vary that neither request sent counts as a match
+    level: may
+    refs: [RFC9111#4.1]
+    requires: [vary-matching-fields-are-reused]
+    responses:
+      varied:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select"
+        body: selected by a field nobody sent
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - expect:
+          status: 200
+          body: selected by a field nobody sent
+          forwarded: false
+
+  - id: vary-field-name-case-is-ignored
+    title: A field is nominated by Vary whatever case its name is written in
+    level: may
+    refs: [RFC9111#4.1, RFC9110#5.1]
+    requires: [vary-matching-fields-are-reused]
+    responses:
+      alpha:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-MECONE-SELECT"
+        body: the alpha variant
+      beta:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-MECONE-SELECT"
+        body: the beta variant
+    steps:
+      - arrange: true
+        headers: ["X-Mecone-Select: alpha"]
+        respond_with: alpha
+        expect: {forwarded: true}
+      - headers: ["X-Mecone-Select: alpha"]
+        respond_with: alpha
+        expect:
+          body: the alpha variant
+          forwarded: false
+      # the same field, differently valued, must still select a different response
+      - headers: ["X-Mecone-Select: beta"]
+        respond_with: beta
+        expect:
+          body: the beta variant
+          forwarded: true
+
+  - id: vary-keeps-separate-variants
+    title: Two variants of one resource are both kept and each is reused for its own requests
+    level: may
+    refs: [RFC9111#4.1]
+    requires: [vary-matching-fields-are-reused]
+    responses:
+      alpha:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select"
+        body: the alpha variant
+      beta:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select"
+        body: the beta variant
+    steps:
+      - arrange: true
+        headers: ["X-Mecone-Select: alpha"]
+        respond_with: alpha
+        expect: {forwarded: true}
+      - arrange: true
+        headers: ["X-Mecone-Select: beta"]
+        respond_with: beta
+        expect: {forwarded: true, body: the beta variant}
+      - headers: ["X-Mecone-Select: alpha"]
+        respond_with: alpha
+        expect:
+          body: the alpha variant
+          forwarded: false
+      - headers: ["X-Mecone-Select: beta"]
+        respond_with: beta
+        expect:
+          body: the beta variant
+          forwarded: false
+
+  - id: vary-combined-field-lines-match
+    title: A nominated field sent as two lines matches the same values sent as one
+    level: may
+    refs: [RFC9111#4.1, RFC9110#5.3]
+    requires: [vary-matching-fields-are-reused]
+    responses:
+      varied:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select"
+        body: selected by two values
+    steps:
+      - arrange: true
+        headers:
+          - "X-Mecone-Select: alpha"
+          - "X-Mecone-Select: beta"
+        expect: {forwarded: true}
+      - headers: ["X-Mecone-Select: alpha, beta"]
+        expect:
+          status: 200
+          body: selected by two values
+          forwarded: false
+
+  - id: vary-whitespace-normalization
+    title: Nominated field values that differ only in optional whitespace are treated as matching
+    level: info
+    refs: [RFC9111#4.1]
+    responses:
+      varied:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select"
+        body: selected despite the spacing
+    steps:
+      - arrange: true
+        headers: ["X-Mecone-Select: alpha, beta"]
+        expect: {forwarded: true}
+      - headers: ["X-Mecone-Select: alpha,beta"]
+        expect:
+          status: 200
+          body: selected despite the spacing
+          forwarded: false
+
+  - id: vary-encoded-response-is-reused-intact
+    title: A stored compressed response is served intact to a client that accepts the coding
+    level: must
+    refs: [RFC9111#4.1, RFC9110#8.4.1]
+    requires: [storage-reuse-fresh]
+    responses:
+      zipped:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Content-Type: text/plain; charset=utf-8"
+          - "Vary: Accept-Encoding"
+        body_size: 20000
+        encoding: gzip
+    steps:
+      - arrange: true
+        headers: ["Accept-Encoding: gzip"]
+        expect: {status: 200, forwarded: true}
+      - headers: ["Accept-Encoding: gzip"]
+        expect:
+          status: 200
+          content_of: zipped
+
+  - id: vary-encoded-response-is-not-served-to-identity-clients
+    title: A stored compressed response is not served as it is to a client that asked for no coding
+    level: must
+    refs: [RFC9111#4.1, RFC9110#12.5.3]
+    responses:
+      zipped:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Content-Type: text/plain; charset=utf-8"
+          - "Vary: Accept-Encoding"
+        body_size: 20000
+        encoding: gzip
+    steps:
+      - arrange: true
+        headers: ["Accept-Encoding: gzip"]
+        expect: {status: 200, forwarded: true}
+      # the cache asks the origin again, or decompresses what it holds; it does not hand over
+      # the stored coding to a request the stored response was not selected for
+      - headers: ["Accept-Encoding: identity"]
+        expect:
+          status: 200
+          content_of: zipped
+          any_of:
+            - {forwarded: true}
+            - {headers_absent: [Content-Encoding]}

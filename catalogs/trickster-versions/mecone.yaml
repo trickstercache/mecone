@@ -6,13 +6,17 @@
 # must not change between runs, since a baseline is matched to a target by name.
 #
 # Releases 2.0.0 through 2.0.4 configure their listener differently from later ones, so they use
-# the conf/trickster-legacy-*.yaml files. The two setups are otherwise the same.
+# the conf/trickster-legacy-*.yaml files. Releases from 2.1.0 use conf/trickster-tls-*.yaml, which
+# adds a TLS listener beside the cleartext one. The setups are otherwise the same.
 #
 # Rolling tags such as "2", "2.2" and "latest" are deliberately absent: with them a run would test
 # whatever the machine last pulled. Only main moves, and it is pulled fresh every run.
 
+# Every test runs over HTTP/1.1, over HTTP/2 without TLS and with it, and over HTTP/3. The 2.0
+# releases do not speak HTTP/2 without TLS and configure their listeners differently, so they are
+# tested over HTTP/1.1 alone.
 run:
-  protocols: [h1]
+  protocols: [h1, h2c, h2, h3]
   concurrency: 8
   timeout: 30s
 
@@ -21,6 +25,7 @@ targets:
   - name: trickster-2.0.0-rpc
     label: Trickster (cache)
     version: "2.0.0"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.0"
@@ -33,6 +38,7 @@ targets:
   - name: trickster-2.0.1-rpc
     label: Trickster (cache)
     version: "2.0.1"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.1"
@@ -45,6 +51,7 @@ targets:
   - name: trickster-2.0.2-rpc
     label: Trickster (cache)
     version: "2.0.2"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.2"
@@ -57,6 +64,7 @@ targets:
   - name: trickster-2.0.3-rpc
     label: Trickster (cache)
     version: "2.0.3"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.3"
@@ -69,6 +77,7 @@ targets:
   - name: trickster-2.0.4-rpc
     label: Trickster (cache)
     version: "2.0.4"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.4"
@@ -81,6 +90,7 @@ targets:
   - name: trickster-2.0.5-rpc
     label: Trickster (cache)
     version: "2.0.5"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.5"
@@ -93,67 +103,78 @@ targets:
   - name: trickster-2.1.0-rpc
     label: Trickster (cache)
     version: "2.1.0"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.1.0"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rpc.yaml
+        - source: conf/trickster-tls-rpc.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-2.2.0-rpc
     label: Trickster (cache)
     version: "2.2.0"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.0"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rpc.yaml
+        - source: conf/trickster-tls-rpc.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-2.2.1-rpc
     label: Trickster (cache)
     version: "2.2.1"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.1"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rpc.yaml
+        - source: conf/trickster-tls-rpc.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-2.2.2-rpc
     label: Trickster (cache)
     version: "2.2.2"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.2"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rpc.yaml
+        - source: conf/trickster-tls-rpc.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-main-rpc
     label: Trickster (cache)
     version: "main"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "main"
       pull: always
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rpc.yaml
+        - source: conf/trickster-tls-rpc.yaml
           target: /etc/trickster/trickster.yaml
 
   # reverse proxy, no cache
   - name: trickster-2.0.0-rp
     label: Trickster (proxy, no cache)
     version: "2.0.0"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.0"
@@ -166,6 +187,7 @@ targets:
   - name: trickster-2.0.1-rp
     label: Trickster (proxy, no cache)
     version: "2.0.1"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.1"
@@ -178,6 +200,7 @@ targets:
   - name: trickster-2.0.2-rp
     label: Trickster (proxy, no cache)
     version: "2.0.2"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.2"
@@ -190,6 +213,7 @@ targets:
   - name: trickster-2.0.3-rp
     label: Trickster (proxy, no cache)
     version: "2.0.3"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.3"
@@ -202,6 +226,7 @@ targets:
   - name: trickster-2.0.4-rp
     label: Trickster (proxy, no cache)
     version: "2.0.4"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.4"
@@ -214,6 +239,7 @@ targets:
   - name: trickster-2.0.5-rp
     label: Trickster (proxy, no cache)
     version: "2.0.5"
+    protocols: [h1]
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.0.5"
@@ -226,59 +252,69 @@ targets:
   - name: trickster-2.1.0-rp
     label: Trickster (proxy, no cache)
     version: "2.1.0"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.1.0"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rp.yaml
+        - source: conf/trickster-tls-rp.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-2.2.0-rp
     label: Trickster (proxy, no cache)
     version: "2.2.0"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.0"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rp.yaml
+        - source: conf/trickster-tls-rp.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-2.2.1-rp
     label: Trickster (proxy, no cache)
     version: "2.2.1"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.1"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rp.yaml
+        - source: conf/trickster-tls-rp.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-2.2.2-rp
     label: Trickster (proxy, no cache)
     version: "2.2.2"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "2.2.2"
       pull: missing
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rp.yaml
+        - source: conf/trickster-tls-rp.yaml
           target: /etc/trickster/trickster.yaml
 
   - name: trickster-main-rp
     label: Trickster (proxy, no cache)
     version: "main"
+    tls_listener: true
+    h3_listener: true
     docker:
       image: ghcr.io/trickstercache/trickster
       tag: "main"
       pull: always
       args: ["-config", "/etc/trickster/trickster.yaml"]
       files:
-        - source: conf/trickster-rp.yaml
+        - source: conf/trickster-tls-rp.yaml
           target: /etc/trickster/trickster.yaml

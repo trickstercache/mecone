@@ -33,6 +33,19 @@ type LogEntry struct {
 	Header         http.Header `json:"header"`
 	Status         int         `json:"status"`
 	ResponseHeader http.Header `json:"response_header,omitempty"`
+	// Version is the HTTP version on the request, such as HTTP/1.1; Proto says only which
+	// family of listener it arrived on.
+	Version string `json:"version,omitempty"`
+	// Remote is the address the request came from, which names the connection it arrived on.
+	Remote string `json:"remote,omitempty"`
+	// ContentLength is the length the request declared, -1 when it declared none.
+	ContentLength    int64    `json:"content_length,omitempty"`
+	TransferEncoding []string `json:"transfer_encoding,omitempty"`
+	// BodySize and BodySHA256 describe all the content received; Body holds its first bytes.
+	BodySize   int         `json:"body_size,omitempty"`
+	BodySHA256 string      `json:"body_sha256,omitempty"`
+	Body       string      `json:"body,omitempty"`
+	Trailer    http.Header `json:"trailer,omitempty"`
 }
 
 // Log is the ordered record of test requests the origin received for one test.

@@ -18,9 +18,11 @@ package config
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/trickstercache/mecone/pkg/proto"
 	"github.com/trickstercache/mecone/pkg/results"
 )
 
@@ -192,5 +194,19 @@ func TestTestedVersion(t *testing.T) {
 		if got := tg.TestedVersion(); got != want {
 			t.Errorf("TestedVersion() = %q, want %q", got, want)
 		}
+	}
+}
+
+func TestTestedOver(t *testing.T) {
+	asked := []proto.Proto{proto.H1, proto.H2C, proto.H2}
+	if got := (&Target{}).TestedOver(asked); !slices.Equal(got, asked) {
+		t.Errorf("a target that names no protocols is tested over %v", got)
+	}
+	only := &Target{Protocols: []proto.Proto{proto.H2C, proto.H1}}
+	if got := only.TestedOver(asked); !slices.Equal(got, []proto.Proto{proto.H1, proto.H2C}) {
+		t.Errorf("tested over %v, want the run's order of the target's protocols", got)
+	}
+	if got := (&Target{Protocols: []proto.Proto{proto.H1}}).TestedOver([]proto.Proto{proto.H2C}); len(got) != none {
+		t.Errorf("nothing in common gave %v", got)
 	}
 }

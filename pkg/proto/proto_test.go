@@ -18,16 +18,20 @@ package proto
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/quic-go/quic-go/http3"
 )
 
 const (
 	schemeHTTP  = "http"
 	schemeHTTPS = "https"
+	pinnedName  = "proxy.example"
 )
 
 var fromRequestCases = []struct {
@@ -82,23 +86,41 @@ func TestFromRequest(t *testing.T) {
 }
 
 func TestNewClient(t *testing.T) {
+	pinned := &Pinned{Roots: x509.NewCertPool(), ServerName: pinnedName}
 	for _, p := range []Proto{H1, H2, H2C} {
-		for _, insecure := range []bool{false, true} {
-			tr := newTestTransport(t, p, ClientOptions{Timeout: time.Second, InsecureSkipVerify: insecure})
-			if tr.TLSClientConfig.InsecureSkipVerify != insecure {
-				t.Errorf("%s: InsecureSkipVerify = %v, want %v", p, tr.TLSClientConfig.InsecureSkipVerify, insecure)
-			}
+		// with nothing pinned the system's authorities decide, and the dialed name is verified
+		tr := newTestTransport(t, p, ClientOptions{Timeout: time.Second})
+		if tr.TLSClientConfig.RootCAs != nil || tr.TLSClientConfig.ServerName != unset {
+			t.Errorf("%s: an unpinned client was given roots or a name: %+v", p, tr.TLSClientConfig)
+		}
+		tr = newTestTransport(t, p, ClientOptions{Timeout: time.Second, Pinned: pinned})
+		if tr.TLSClientConfig.RootCAs != pinned.Roots || tr.TLSClientConfig.ServerName != pinnedName {
+			t.Errorf("%s: a pinned client does not use what was pinned: %+v", p, tr.TLSClientConfig)
 		}
 	}
 }
 
-func TestNewClientUnsupported(t *testing.T) {
-	if _, err := NewClient(H3, ClientOptions{}); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("h3: %v", err)
-	}
+func TestNewClientUnknownProtocol(t *testing.T) {
 	if _, err := NewClient("h9", ClientOptions{}); err == nil {
 		t.Error("h9 succeeded")
 	}
+}
+
+func TestHTTP3ClientAndRelease(t *testing.T) {
+	hc, err := NewClient(H3, ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, quic := hc.Transport.(*http3.Transport); !quic {
+		t.Fatalf("an h3 client has a %T transport", hc.Transport)
+	}
+	// giving up a client closes what its transport opened, whichever kind it is
+	Release(hc)
+	h1, err := NewClient(H1, ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	Release(h1)
 }
 
 func newTestTransport(t *testing.T, p Proto, o ClientOptions) *http.Transport {

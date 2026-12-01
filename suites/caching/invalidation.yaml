@@ -155,3 +155,308 @@ tests:
         expect: {status: 204, forwarded: true}
       - respond_with: cacheable
         expect: {forwarded: true}
+
+  - id: invalidation-redirect-response-invalidates
+    title: An unsafe request answered with a redirect invalidates the stored response for its target URI
+    level: must
+    refs: [RFC9111#4.4]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the write
+      redirected:
+        status: 303
+        headers: ["Location: elsewhere"]
+      refetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched after the write
+    steps:
+      - arrange: true
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        body: payload
+        respond_with: redirected
+        expect: {status: 303, forwarded: true}
+      - respond_with: refetched
+        expect:
+          forwarded: true
+          body: fetched after the write
+
+  - id: invalidation-location-uri-is-invalidated
+    title: A successful unsafe request can invalidate the URI its response names in Location
+    level: may
+    refs: [RFC9111#4.4]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the write
+      created:
+        status: 201
+        # relative to the request's own URI, this names the stored resource beside it
+        headers: ["Location: member"]
+        body: created
+      refetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched after the write
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        path: /collection
+        body: payload
+        respond_with: created
+        expect: {status: 201, forwarded: true}
+      - path: /member
+        respond_with: refetched
+        expect:
+          forwarded: true
+          body: fetched after the write
+
+  - id: invalidation-content-location-uri-is-invalidated
+    title: A successful unsafe request can invalidate the URI its response names in Content-Location
+    level: may
+    refs: [RFC9111#4.4]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the write
+      updated:
+        headers: ["Content-Location: member"]
+        body: updated
+      refetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched after the write
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        path: /collection
+        body: payload
+        respond_with: updated
+        expect: {status: 200, forwarded: true}
+      - path: /member
+        respond_with: refetched
+        expect:
+          forwarded: true
+          body: fetched after the write
+
+  - id: invalidation-failed-request-keeps-stored-response
+    title: An unsafe request the origin answers with an error leaves the stored response in place
+    level: info
+    refs: [RFC9111#4.4]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the failed write
+      failed:
+        status: 500
+        body: the write failed
+    steps:
+      - arrange: true
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        body: payload
+        respond_with: failed
+        expect: {status: 500, forwarded: true}
+      - respond_with: cacheable
+        expect:
+          body: stored before the failed write
+          forwarded: false
+
+  - id: invalidation-safe-method-keeps-stored-response
+    title: A safe request leaves the stored response for its target URI in place
+    level: info
+    refs: [RFC9111#4.4, RFC9110#9.2.1]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored and left alone
+      options:
+        status: 204
+        headers: ["Allow: GET, HEAD, OPTIONS"]
+    steps:
+      - arrange: true
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: OPTIONS
+        respond_with: options
+      - respond_with: cacheable
+        expect:
+          body: stored and left alone
+          forwarded: false
+
+  - id: invalidation-cache-group-is-invalidated
+    title: An unsafe response naming a cache group can invalidate the stored responses in that group
+    level: may
+    refs: [RFC9875#2.2.1, RFC9875#3]
+    responses:
+      grouped:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'Cache-Groups: "mecone-group"'
+        body: stored in a group
+      invalidating:
+        headers: ['Cache-Group-Invalidation: "mecone-group"']
+        body: the group is out of date
+      refetched:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'Cache-Groups: "mecone-group"'
+        body: fetched after the group was invalidated
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: grouped
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        path: /elsewhere
+        body: payload
+        respond_with: invalidating
+        expect: {status: 200, forwarded: true}
+      - path: /member
+        respond_with: refetched
+        expect:
+          forwarded: true
+          body: fetched after the group was invalidated
+
+  - id: invalidation-cache-group-ignored-on-safe-methods
+    title: Cache-Group-Invalidation on a response to a safe request invalidates nothing
+    level: must
+    refs: [RFC9875#3]
+    requires: [storage-reuse-fresh]
+    responses:
+      grouped:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'Cache-Groups: "mecone-group"'
+        body: stored in a group
+      misplaced:
+        headers:
+          - "Cache-Control: no-store"
+          - 'Cache-Group-Invalidation: "mecone-group"'
+        body: a safe response cannot invalidate
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: grouped
+        expect: {forwarded: true}
+      - arrange: true
+        path: /elsewhere
+        respond_with: misplaced
+        expect: {status: 200, forwarded: true}
+      - path: /member
+        respond_with: grouped
+        expect:
+          body: stored in a group
+          forwarded: false
+
+  - id: invalidation-absolute-location-uri-is-invalidated
+    title: A successful unsafe request can invalidate the URI its response names in Location by its full path
+    level: may
+    refs: [RFC9111#4.4]
+    requires: [invalidation-location-uri-is-invalidated]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the write
+      created:
+        status: 201
+        headers: ["Location: ${test_path}/member"]
+        body: created
+      refetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched after the write
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        path: /collection
+        body: payload
+        respond_with: created
+        expect: {status: 201, forwarded: true}
+      - path: /member
+        respond_with: refetched
+        expect:
+          forwarded: true
+          body: fetched after the write
+
+  - id: invalidation-other-origin-location-is-left-alone
+    title: A Location naming another origin does not invalidate what is stored for this one
+    level: must
+    refs: [RFC9111#4.4]
+    requires: [storage-reuse-fresh]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the write
+      created:
+        status: 201
+        # the same path, on an origin this cache is not answering for
+        headers: ["Location: http://another-origin.example${test_path}/member"]
+        body: created
+      refetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched after the write
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        path: /collection
+        body: payload
+        respond_with: created
+        expect: {status: 201, forwarded: true}
+      - path: /member
+        respond_with: refetched
+        expect:
+          forwarded: false
+          body: stored before the write
+
+  - id: invalidation-other-origin-content-location-is-left-alone
+    title: A Content-Location naming another origin does not invalidate what is stored for this one
+    level: must
+    refs: [RFC9111#4.4]
+    requires: [storage-reuse-fresh]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored before the write
+      updated:
+        headers: ["Content-Location: http://another-origin.example${test_path}/member"]
+        body: updated
+      refetched:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fetched after the write
+    steps:
+      - arrange: true
+        path: /member
+        respond_with: cacheable
+        expect: {forwarded: true}
+      - arrange: true
+        method: POST
+        path: /collection
+        body: payload
+        respond_with: updated
+        expect: {status: 200, forwarded: true}
+      - path: /member
+        respond_with: refetched
+        expect:
+          forwarded: false
+          body: stored before the write

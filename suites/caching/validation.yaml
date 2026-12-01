@@ -39,6 +39,8 @@ tests:
           body: revalidate me
           forwarded: true
           forwarded_headers: ['If-None-Match: "m2"']
+      # a cache may revalidate after answering; this gives that request time to reach the origin
+      - wait: 1s
 
   - id: validation-uses-a-full-validation-response
     title: A full response to a validation request is the one the client receives
@@ -212,3 +214,274 @@ tests:
           body: revalidate by date
           forwarded: true
           forwarded_headers: ["If-Modified-Since"]
+      # a cache may revalidate after answering; this gives that request time to reach the origin
+      - wait: 1s
+
+  - id: validation-304-updates-stored-fields
+    title: The header fields of a 304 replace those of the stored response
+    level: must
+    refs: [RFC9111#3.2, RFC9111#4.3.4]
+    requires: [storage-reuse-fresh, validation-revalidates-stale-with-etag]
+    responses:
+      short-lived:
+        headers:
+          - "Cache-Control: max-age=1"
+          - 'ETag: "u1"'
+          - "X-Mecone-Rev: 1"
+          - "Date: ${now}"
+        body: same content, newer fields
+      renewed:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "u1"'
+          - "X-Mecone-Rev: 2"
+        body: same content, newer fields
+    steps:
+      - arrange: true
+        respond_with: short-lived
+        expect: {forwarded: true}
+      - wait: 2s
+      - arrange: true
+        respond_with: renewed
+        expect:
+          status: 200
+          body: same content, newer fields
+          forwarded: true
+      - respond_with: renewed
+        expect:
+          status: 200
+          body: same content, newer fields
+          headers: ["X-Mecone-Rev: 2"]
+          forwarded: false
+
+  - id: validation-304-does-not-change-content-length
+    title: A Content-Length on a 304 does not replace the stored response's length
+    level: must
+    refs: [RFC9111#3.2]
+    requires: [validation-revalidates-stale-with-etag]
+    responses:
+      short-lived:
+        headers:
+          - "Cache-Control: max-age=1"
+          - 'ETag: "l1"'
+          - "Date: ${now}"
+        body: every byte of this must survive
+      # a 304 that reports its own, empty, length; some origins do
+      unchanged:
+        status: 304
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "l1"'
+          - "Content-Length: 0"
+    steps:
+      - arrange: true
+        respond_with: short-lived
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: unchanged
+        expect:
+          status: 200
+          body: every byte of this must survive
+      - respond_with: unchanged
+        expect:
+          status: 200
+          body: every byte of this must survive
+
+  - id: validation-invalid-if-modified-since-is-ignored
+    title: An If-Modified-Since that is not a valid date is ignored
+    level: must
+    refs: [RFC9110#13.1.3]
+    responses:
+      dated:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Last-Modified: ${now-1h}"
+        body: dated body
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers: ["If-Modified-Since: not-a-date"]
+        expect:
+          status: 200
+          body: dated body
+
+  - id: validation-if-match-is-ignored-or-fails
+    title: An If-Match that does not match the stored response is ignored or answered 412
+    level: must
+    refs: [RFC9110#13.1.1, RFC9111#4.3.2]
+    responses:
+      tagged:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "a1"'
+        body: tagged body
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      # a cache may leave this precondition to the origin, which here does not check it, or
+      # find for itself that it fails; no other answer makes sense
+      - headers: ['If-Match: "some-other-tag"']
+        expect:
+          any_of:
+            - status: 200
+              body: tagged body
+            - status: 412
+
+  - id: validation-if-unmodified-since-is-ignored-or-fails
+    title: An If-Unmodified-Since earlier than the stored response's date is ignored or answered 412
+    level: must
+    refs: [RFC9110#13.1.4, RFC9111#4.3.2]
+    responses:
+      dated:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Last-Modified: ${now-1h}"
+        body: dated body
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers: ["If-Unmodified-Since: ${now-2h}"]
+        expect:
+          any_of:
+            - status: 200
+              body: dated body
+            - status: 412
+
+  - id: validation-if-match-reaches-the-origin
+    title: If-Match on a write reaches the origin unchanged
+    level: must
+    refs: [RFC9110#13.1.1, RFC9111#4.3.2]
+    steps:
+      - method: PUT
+        body: a guarded update
+        headers: ['If-Match: "a1"']
+        expect:
+          forwarded: true
+          forwarded_headers: ['If-Match: "a1"']
+
+  - id: validation-conditional-on-a-miss-still-gets-304
+    title: A conditional request for something not stored still gets 304 when the origin's copy matches
+    level: should
+    refs: [RFC9111#4.3.2, RFC9110#13.1.2]
+    responses:
+      tagged:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "c1"'
+        body: tagged body
+    steps:
+      - headers: ['If-None-Match: "c1"']
+        expect:
+          status: 304
+          body: ""
+
+  - id: validation-if-none-match-star
+    title: If-None-Match with an asterisk matches whatever is stored
+    level: should
+    refs: [RFC9110#13.1.2, RFC9111#4.3.2]
+    requires: [validation-answers-matching-if-none-match]
+    responses:
+      tagged:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "s1"'
+        body: tagged body
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers: ["If-None-Match: *"]
+        expect:
+          status: 304
+          body: ""
+
+  - id: validation-head-if-none-match
+    title: A conditional HEAD request is answered 304 from storage like a GET
+    level: should
+    refs: [RFC9110#13.1.2, RFC9111#4.3.2]
+    requires: [validation-answers-matching-if-none-match]
+    responses:
+      tagged:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "h1"'
+        body: tagged body
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - method: HEAD
+        headers: ['If-None-Match: "h1"']
+        expect:
+          status: 304
+
+  - id: validation-revalidates-with-weak-etag
+    title: A stale response with a weak ETag is revalidated with that tag
+    level: may
+    refs: [RFC9111#4.3.1, RFC9110#8.8.3]
+    responses:
+      short-lived:
+        headers:
+          - "Cache-Control: max-age=1"
+          - 'ETag: W/"w1"'
+        body: weakly validated
+    steps:
+      - arrange: true
+      - wait: 2s
+      - expect:
+          status: 200
+          body: weakly validated
+          forwarded: true
+          forwarded_headers: ['If-None-Match: ~W/"w1"']
+      # a cache may revalidate after answering; this gives that request time to reach the origin
+      - wait: 1s
+
+  - id: validation-head-freshens-stored-get
+    title: A HEAD response is used to freshen the stored response to GET
+    level: info
+    refs: [RFC9111#4.3.5]
+    responses:
+      short-lived:
+        headers:
+          - "Cache-Control: max-age=1"
+          - 'ETag: "f1"'
+          - "Date: ${now}"
+        body: freshened by a HEAD
+      renewed:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: "f1"'
+        body: freshened by a HEAD
+    steps:
+      - arrange: true
+        respond_with: short-lived
+        expect: {forwarded: true}
+      - wait: 2s
+      - arrange: true
+        method: HEAD
+        respond_with: renewed
+        expect: {status: 200}
+      - respond_with: renewed
+        expect:
+          status: 200
+          body: freshened by a HEAD
+          forwarded: false
+
+  - id: validation-if-modified-since-accepts-obsolete-date-formats
+    title: An If-Modified-Since in either obsolete date format is still compared
+    level: must
+    refs: [RFC9110#5.6.7, RFC9110#13.1.3]
+    responses:
+      dated:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Last-Modified: Tue, 15 Nov 1994 12:45:26 GMT"
+        body: unchanged since 1994
+    steps:
+      - arrange: true
+        expect: {status: 200, body: unchanged since 1994}
+      # the same instant as Last-Modified, written the two older ways
+      - headers: ["If-Modified-Since: Tuesday, 15-Nov-94 12:45:26 GMT"]
+        expect:
+          status: 304
+      - headers: ["If-Modified-Since: Tue Nov 15 12:45:26 1994"]
+        expect:
+          status: 304

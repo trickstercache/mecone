@@ -20,22 +20,32 @@ package target
 
 import (
 	"context"
+	"crypto/x509"
 	"net"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/trickstercache/mecone/pkg/config"
+	"github.com/trickstercache/mecone/pkg/proto"
 )
 
 const (
 	unset = ""
 	none  = 0
 
+	schemeHTTP  = "http://"
+	schemeHTTPS = "https://"
+
 	varName       = "NAME"
 	varListenHost = "LISTEN_HOST"
 	varListenPort = "LISTEN_PORT"
 	varListenAddr = "LISTEN_ADDR"
+	varH2CPort    = "H2C_LISTEN_PORT"
+	varTLSPort    = "TLS_LISTEN_PORT"
+	varTLSCert    = "TLS_CERT_FILE"
+	varTLSKey     = "TLS_KEY_FILE"
+	varTLSBundle  = "TLS_PEM_FILE"
 	varOriginHost = "ORIGIN_HOST"
 	varOriginPort = "ORIGIN_PORT"
 	varOriginURL  = "ORIGIN_URL"
@@ -50,6 +60,17 @@ type Vars struct {
 	Name       string
 	ListenHost string
 	ListenPort int
+	// H2CPort is the port of a separate h2c listener, or zero when the target has none.
+	H2CPort int
+	// TLSPort is the port of a TLS listener, or zero when the target has none. The files are the
+	// certificate Mecone issued for it, its key, and the two together, as the target reads them.
+	TLSPort int
+	// H3 is whether the TLS port is served over UDP as well, for HTTP/3.
+	H3            bool
+	TLSCertFile   string
+	TLSKeyFile    string
+	TLSBundleFile string
+
 	OriginHost string
 	OriginPort int
 	WorkDir    string
@@ -71,7 +92,8 @@ func (v Vars) ListenAddr() string {
 	return net.JoinHostPort(v.ListenHost, strconv.Itoa(v.ListenPort))
 }
 
-// Expand replaces ${NAME}, ${LISTEN_HOST}, ${LISTEN_PORT}, ${LISTEN_ADDR}, ${ORIGIN_HOST},
+// Expand replaces ${NAME}, ${LISTEN_HOST}, ${LISTEN_PORT}, ${LISTEN_ADDR}, ${H2C_LISTEN_PORT},
+// ${TLS_LISTEN_PORT}, ${TLS_CERT_FILE}, ${TLS_KEY_FILE}, ${TLS_PEM_FILE}, ${ORIGIN_HOST},
 // ${ORIGIN_PORT}, ${ORIGIN_URL}, ${WORKDIR} and ${CONFIG_FILE}; anything else is left as written.
 func (v Vars) Expand(s string) string {
 	return v.expandWith(s, nil)
@@ -113,6 +135,9 @@ func (v Vars) lookup(key string) (string, bool) {
 	if val, ok := v.listenVar(key); ok {
 		return val, true
 	}
+	if val, ok := v.tlsVar(key); ok {
+		return val, true
+	}
 	return v.originVar(key)
 }
 
@@ -124,6 +149,23 @@ func (v Vars) listenVar(key string) (string, bool) {
 		return strconv.Itoa(v.ListenPort), true
 	case varListenAddr:
 		return v.ListenAddr(), true
+	case varH2CPort:
+		return strconv.Itoa(v.H2CPort), true
+	default:
+		return unset, false
+	}
+}
+
+func (v Vars) tlsVar(key string) (string, bool) {
+	switch key {
+	case varTLSPort:
+		return strconv.Itoa(v.TLSPort), true
+	case varTLSCert:
+		return v.TLSCertFile, true
+	case varTLSKey:
+		return v.TLSKeyFile, true
+	case varTLSBundle:
+		return v.TLSBundleFile, true
 	default:
 		return unset, false
 	}
@@ -142,10 +184,34 @@ func (v Vars) originVar(key string) (string, bool) {
 	}
 }
 
+// addr is where a target listening on this machine is reached at one of its ports.
+func (v Vars) addr(port int) string {
+	return net.JoinHostPort(v.ListenHost, strconv.Itoa(port))
+}
+
+// alternates lists where a target's extra listeners are, given how to address one of its ports.
+func (v Vars) alternates(addrOf func(port int) string) map[proto.Proto]string {
+	out := make(map[proto.Proto]string)
+	if v.H2CPort > none {
+		out[proto.H2C] = schemeHTTP + addrOf(v.H2CPort)
+	}
+	if v.TLSPort > none {
+		out[proto.H2] = schemeHTTPS + addrOf(v.TLSPort)
+	}
+	if v.TLSPort > none && v.H3 {
+		out[proto.H3] = schemeHTTPS + addrOf(v.TLSPort)
+	}
+	return out
+}
+
 // Instance is a target that has been started and can receive test traffic once it is ready.
 type Instance struct {
 	// BaseURL is where the client sends test traffic.
 	BaseURL string
+	// Alternates is where the client sends the protocols served at some other address.
+	Alternates map[proto.Proto]string
+	// Roots trusts the certificate Mecone issued for the target's TLS listener, if it has one.
+	Roots *x509.CertPool
 
 	logs   func(context.Context) string
 	stop   func(context.Context) error

@@ -29,11 +29,11 @@ import (
 )
 
 const (
-	shellBin  = "/bin/sh"
-	shellFlag = "-c"
-	logLimit  = 8 << 10
-	// exitBuffer keeps the goroutine watching for an exit from blocking once the stop gives up.
-	exitBuffer = 1
+	// processTLSDir is where, under its working directory, a process finds its certificate
+	processTLSDir = "tls"
+	shellBin      = "/bin/sh"
+	shellFlag     = "-c"
+	logLimit      = 8 << 10
 )
 
 // stopGrace is how long a target has to exit after being asked, before it is killed outright.
@@ -46,7 +46,12 @@ func startProcess(ctx context.Context, t *config.Target, v Vars, x Exec) (*Insta
 	}
 	// files are rendered where the command runs, so a relative target resolves the way it reads
 	v.WorkDir = commandDir(t, v, dir)
-	if _, v, err = renderFiles(t.Process.Files, v, t.BaseDir, inPlace); err != nil {
+	tlsFiles, err := v.withIdentity(filepath.Join(v.WorkDir, processTLSDir), []string{localhost, config.LoopbackHost}, time.Now())
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("issuing a certificate for %s: %w", t.Name, err)
+	}
+	if v, err = placeFiles(t.Process.Files, tlsFiles.vars, t.BaseDir, tlsFiles.files); err != nil {
 		cleanup()
 		return nil, err
 	}
@@ -59,14 +64,27 @@ func startProcess(ctx context.Context, t *config.Target, v Vars, x Exec) (*Insta
 		Log:  logs,
 	}
 	inst := &Instance{
-		BaseURL: "http://" + v.ListenAddr(),
-		logs:    func(context.Context) string { return logs.String() },
+		BaseURL:    schemeHTTP + v.ListenAddr(),
+		Alternates: v.alternates(v.addr),
+		Roots:      tlsFiles.roots,
+		logs:       func(context.Context) string { return logs.String() },
 	}
 	if err := launch(ctx, t, v, x, cmd, inst, logs, cleanup); err != nil {
 		cleanup()
 		return nil, err
 	}
 	return inst, nil
+}
+
+// placeFiles renders a process target's files and writes them where its command will read them.
+// placeFiles renders the target's files and writes them, with whatever was issued for it, where
+// the process will read them.
+func placeFiles(files []config.File, v Vars, baseDir string, extra []rendered) (Vars, error) {
+	out, v, err := renderFiles(files, v, baseDir)
+	if err != nil {
+		return v, err
+	}
+	return v, writeFiles(append(out, extra...))
 }
 
 func launch(ctx context.Context, t *config.Target, v Vars, x Exec, cmd Command, inst *Instance, logs *ring, cleanup func()) error {
@@ -101,8 +119,12 @@ func commandDir(t *config.Target, v Vars, dir string) string {
 
 func stopRunning(ctx context.Context, t *config.Target, v Vars, x Exec, cmd Command, run Running, cleanup func()) error {
 	defer cleanup()
-	exited := make(chan error, exitBuffer)
-	go func() { exited <- run.Wait() }()
+	exited := make(chan struct{})
+	go func() {
+		// a proxy stopped by a signal reports that as an error, which is the outcome asked for
+		_ = run.Wait()
+		close(exited)
+	}()
 	if err := signalStop(ctx, t, v, x, cmd, run); err != nil {
 		return err
 	}

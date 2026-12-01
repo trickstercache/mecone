@@ -32,12 +32,15 @@ import (
 	"time"
 
 	"github.com/trickstercache/mecone/pkg/config"
+	"github.com/trickstercache/mecone/pkg/proto"
 	"github.com/trickstercache/mecone/pkg/results"
 	"github.com/trickstercache/mecone/pkg/target"
 	"github.com/trickstercache/mecone/pkg/testdef"
 )
 
 const (
+	imageNginx   = "nginx"
+	labNetwork   = "lab"
 	listenFlag   = "--listen "
 	originFlag   = "--origin "
 	startCommand = "proxy --listen ${LISTEN_PORT} --origin ${ORIGIN_URL} "
@@ -86,12 +89,17 @@ type fakeExec struct {
 	stopErr error
 }
 
+const (
+	// lastArg counts back from the end of a command line to its script
+	lastArg = 1
+)
+
 func (f *fakeExec) Output(context.Context, target.Command) ([]byte, error) {
 	return nil, f.stopErr
 }
 
 func (f *fakeExec) Start(_ context.Context, c target.Command) (target.Running, error) {
-	addr, origin, err := parseScript(c.Args[len(c.Args)-1])
+	addr, origin, err := parseScript(c.Args[len(c.Args)-lastArg])
 	if err != nil {
 		return nil, err
 	}
@@ -419,12 +427,67 @@ func assertExerciseFails(t *testing.T, o Options, tg *config.Target, base, origi
 func TestVarsNetworkedDocker(t *testing.T) {
 	o := Options{Config: &config.Config{Origin: config.Origin{Advertise: "gateway.test"}}}
 	networked := &config.Target{
-		Name:   "lab",
-		Docker: &config.Docker{Image: "nginx", Network: "lab", ContainerPort: containerPort},
+		Name:   labNetwork,
+		Docker: &config.Docker{Image: imageNginx, Network: labNetwork, ContainerPort: containerPort},
 	}
 	v, err := o.vars(networked, testOriginAddr)
 	if err != nil || v.OriginHost != "gateway.test" || v.OriginPort != testOriginPort || v.ListenPort != containerPort {
 		t.Fatalf("networked vars = %+v, %v", v, err)
+	}
+}
+
+func TestVarsSeparateH2CListener(t *testing.T) {
+	local := Options{Config: &config.Config{}}
+	tg := processTarget(targetAlpha, startCommand)
+	tg.H2CListener = true
+	v, err := local.vars(tg, testOriginAddr)
+	if err != nil || v.H2CPort <= none || v.H2CPort == v.ListenPort {
+		t.Fatalf("vars with an h2c listener = %+v, %v", v, err)
+	}
+	networked := &config.Target{
+		Name:        labNetwork,
+		H2CListener: true,
+		Docker:      &config.Docker{Image: imageNginx, Network: labNetwork, ContainerPort: containerPort},
+	}
+	if v, err = local.vars(networked, testOriginAddr); err != nil || v.H2CPort != containerPort+nextPort {
+		t.Fatalf("networked vars with an h2c listener = %+v, %v", v, err)
+	}
+}
+
+func TestVarsTLSListener(t *testing.T) {
+	local := Options{Config: &config.Config{}}
+	tg := processTarget(targetAlpha, startCommand)
+	tg.TLSListener, tg.H3Listener = true, true
+	v, err := local.vars(tg, testOriginAddr)
+	if err != nil || v.TLSPort <= none || v.TLSPort == v.ListenPort || v.H2CPort != none || !v.H3 {
+		t.Fatalf("vars with a TLS listener = %+v, %v", v, err)
+	}
+	networked := &config.Target{
+		Name:        labNetwork,
+		TLSListener: true,
+		Docker:      &config.Docker{Image: imageNginx, Network: labNetwork, ContainerPort: containerPort},
+	}
+	if v, err = local.vars(networked, testOriginAddr); err != nil || v.TLSPort != containerPort+nextPort+nextPort {
+		t.Fatalf("networked vars with a TLS listener = %+v, %v", v, err)
+	}
+}
+
+func TestExerciseWithNoProtocolInCommon(t *testing.T) {
+	o := Options{Config: &config.Config{}, Tests: forwardedTest(), Timeout: testTimeout, Protocols: []proto.Proto{proto.H2C}}
+	tg := processTarget(targetAlpha, startCommand)
+	tg.Protocols = []proto.Proto{proto.H1}
+	assertExerciseFails(t, o, tg, deadTarget, testOriginAddr)
+}
+
+func TestReachableProtocols(t *testing.T) {
+	asked := []proto.Proto{proto.H1, proto.H2C, proto.H2, proto.H3}
+	plain := &target.Instance{BaseURL: "http://127.0.0.1:8080"}
+	if got := reachable(asked, plain); !slices.Equal(got, []proto.Proto{proto.H1, proto.H2C}) {
+		t.Errorf("a cleartext target is reachable over %v", got)
+	}
+	secure := &target.Instance{BaseURL: plain.BaseURL, Alternates: map[proto.Proto]string{proto.H2: "https://127.0.0.1:8443"}}
+	if got := reachable(asked, secure); !slices.Equal(got, []proto.Proto{proto.H1, proto.H2C, proto.H2}) {
+		t.Errorf("a target with a TLS listener and no HTTP/3 is reachable over %v", got)
 	}
 }
 

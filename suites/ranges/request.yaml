@@ -119,3 +119,181 @@ tests:
             - "Cache-Control: max-age=3600"
             - Date
           body: fghij
+
+  - id: request-last-byte-beyond-end-is-clamped
+    title: A range that runs past the end of the content stops at the last byte
+    level: must
+    refs: [RFC9110#14.1.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - headers: ["Range: bytes=15-100"]
+        expect:
+          status: 206
+          headers: ["Content-Range: bytes 15-19/20"]
+          body: fghij
+
+  - id: request-suffix-longer-than-content
+    title: A suffix range longer than the content selects all of it
+    level: must
+    refs: [RFC9110#14.1.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      # the whole content is the answer either way: as the range it amounts to, or as a plain 200
+      - headers: ["Range: bytes=-100"]
+        expect:
+          body: 0123456789abcdefghij
+          any_of:
+            - status: 206
+              headers: ["Content-Range: bytes 0-19/20"]
+            - status: 200
+              headers_absent: [Content-Range]
+
+  - id: request-single-range-is-not-multipart
+    title: A request for one range is not answered with a multipart response
+    level: must
+    refs: [RFC9110#15.3.7.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - headers: ["Range: bytes=0-4"]
+        expect:
+          status: 206
+          headers: ["Content-Type: ~^text/plain"]
+          body: "01234"
+
+  - id: request-weak-if-range-gets-the-whole-response
+    title: A weak validator in If-Range never matches, so the whole response is sent
+    level: must
+    refs: [RFC9110#13.1.5]
+    responses:
+      alphabet:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'ETag: W/"w1"'
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers:
+          - "Range: bytes=0-4"
+          - 'If-Range: W/"w1"'
+        expect:
+          status: 200
+          body: 0123456789abcdefghij
+
+  - id: request-range-is-ignored-on-post
+    title: A Range field is ignored on a POST request
+    level: must
+    refs: [RFC9110#14.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: no-store"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - method: POST
+        body: payload
+        headers: ["Range: bytes=0-4"]
+        expect:
+          status: 200
+          body: 0123456789abcdefghij
+          headers_absent: [Content-Range]
+
+  - id: request-invalid-range-is-ignored-or-rejected
+    title: A range whose last byte precedes its first is ignored or rejected, never served
+    level: must
+    refs: [RFC9110#14.1.1, RFC9110#14.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - headers: ["Range: bytes=4-2"]
+        expect:
+          any_of:
+            - status: 200
+              body: 0123456789abcdefghij
+            - status: [400, 416]
+
+  - id: request-unsatisfiable-range-reports-length
+    title: A 416 says how long the content is
+    level: should
+    refs: [RFC9110#15.5.17]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - headers: ["Range: bytes=50-60"]
+        expect:
+          status: 416
+          headers: ["Content-Range: bytes */20"]
+
+  - id: request-if-range-date-gets-partial-content
+    title: A Range with an If-Range date that matches Last-Modified gets partial content
+    level: may
+    refs: [RFC9110#13.1.5]
+    responses:
+      alphabet:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Last-Modified: Tue, 15 Nov 1994 12:45:26 GMT"
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers:
+          - "Range: bytes=0-4"
+          - "If-Range: Tue, 15 Nov 1994 12:45:26 GMT"
+        expect:
+          status: 206
+          headers: ["Content-Range: bytes 0-4/20"]
+          body: "01234"
+
+  - id: request-multiple-ranges
+    title: A request for two ranges is answered with partial content rather than the whole
+    level: info
+    refs: [RFC9110#14.2, RFC9110#15.3.7.2]
+    responses:
+      alphabet:
+        headers: ["Cache-Control: max-age=3600"]
+        body: 0123456789abcdefghij
+        ranges: true
+    steps:
+      - headers: ["Range: bytes=0-4,10-14"]
+        expect:
+          status: 206
+          headers: ["Content-Type: ~^multipart/byteranges"]
+
+  - id: request-multiple-ranges-carry-the-right-bytes
+    title: A request for two ranges gets those ranges, each part holding the bytes it claims, or the whole representation
+    level: must
+    refs: [RFC9110#14.6, RFC9110#15.3.7.2]
+    responses:
+      long:
+        headers: ["Cache-Control: no-store"]
+        body_size: 4096
+        ranges: true
+    steps:
+      # ranges this far apart are not worth joining into one, so there are two parts, unless the
+      # range request is ignored and the whole representation sent
+      - headers: ["Range: bytes=0-9,3000-3009"]
+        expect:
+          any_of:
+            - {status: 206, body_parts_of: long, body_parts: 2}
+            - {status: 200, body_of: long}
