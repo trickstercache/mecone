@@ -18,12 +18,17 @@
 // URL paths, header names and the JSON documents exchanged over the control plane.
 package protocol
 
+import (
+	"bytes"
+	"compress/gzip"
+)
+
 // Version is the control-plane protocol version; a client refuses an origin reporting another.
-const Version = 1
+const Version = 2
 
 const (
 	// ControlPrefix is the path prefix of every control-plane endpoint on the origin.
-	ControlPrefix = "/_mecone/v1/"
+	ControlPrefix = "/_mecone/v2/"
 	// InfoPath serves the origin's Info document.
 	InfoPath = ControlPrefix + "info"
 	// ScriptsPath prefixes script uploads (PUT) and removals (DELETE): ScriptsPath + test ID.
@@ -84,6 +89,20 @@ type Response struct {
 	Ranges             bool      `json:"ranges,omitempty"`
 	DelayMS            int64     `json:"delay_ms,omitempty"`
 	Disconnect         bool      `json:"disconnect,omitempty"`
+	// OmitDate sends the response with no Date field.
+	OmitDate bool `json:"omit_date,omitempty"`
+	// Encoding names a content coding the origin applies to the body: "gzip".
+	Encoding string `json:"encoding,omitempty"`
+	// ChunkSize sends the body in pieces of this many bytes, each flushed before the next, with
+	// ChunkDelayMS between them. Over HTTP/1.1 that makes the response chunked.
+	ChunkSize    int   `json:"chunk_size,omitempty"`
+	ChunkDelayMS int64 `json:"chunk_delay_ms,omitempty"`
+	// TruncateAfter sends only this many bytes of the body the response promised, then drops the
+	// connection, leaving the response incomplete.
+	TruncateAfter int `json:"truncate_after,omitempty"`
+	// Raw is written to the connection byte for byte in place of a response, for messages no
+	// well-behaved server would send. It needs an HTTP/1.x connection from the proxy.
+	Raw string `json:"raw,omitempty"`
 }
 
 // Interim is a 1xx informational response sent before the final response.
@@ -95,6 +114,8 @@ type Interim struct {
 const (
 	bodyAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 	noBody       = 0
+	// EncodingGzip is the one content coding the origin can apply to a body.
+	EncodingGzip = "gzip"
 )
 
 // ResponseBody returns the body the origin sends for r: Body when set, otherwise BodySize bytes
@@ -108,4 +129,19 @@ func ResponseBody(r Response) []byte {
 		b[i] = bodyAlphabet[i%len(bodyAlphabet)]
 	}
 	return b
+}
+
+// SentBody returns the bytes the origin sends as r's content: ResponseBody with r's content coding
+// applied. The same content always encodes to the same bytes, so a client can expect them.
+func SentBody(r Response) []byte {
+	body := ResponseBody(r)
+	if r.Encoding != EncodingGzip {
+		return body
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	// a gzip writer over a buffer cannot fail, and its header carries no time
+	_, _ = zw.Write(body)
+	_ = zw.Close()
+	return buf.Bytes()
 }

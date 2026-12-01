@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +43,7 @@ const (
 	unset         = ""
 	none          = 0
 	anyPort       = "0"
+	nextPort      = 1
 	shutdownGrace = 10 * time.Second
 )
 
@@ -82,7 +84,7 @@ func Run(ctx context.Context, o Options) (*results.Report, error) {
 }
 
 func (o Options) one(ctx context.Context, t *config.Target, sem chan struct{}) *results.Run {
-	run := &results.Run{Name: t.Name, Started: time.Now().UTC()}
+	run := newRun(t)
 	select {
 	case sem <- struct{}{}:
 	case <-ctx.Done():
@@ -97,6 +99,16 @@ func (o Options) one(ctx context.Context, t *config.Target, sem chan struct{}) *
 	}
 	run.Finished = time.Now().UTC()
 	o.report(t.Name + ": done testing")
+	return run
+}
+
+// newRun starts a target's record with what the catalog says about it, so a target that never
+// starts is still identified in the report.
+func newRun(t *config.Target) *results.Run {
+	run := &results.Run{Name: t.Name, Label: t.Label, Version: t.TestedVersion(), Started: time.Now().UTC()}
+	if t.Docker != nil {
+		run.Image, run.Tag = t.Docker.Image, t.Docker.Tag
+	}
 	return run
 }
 
@@ -124,6 +136,7 @@ func (o Options) test(ctx context.Context, t *config.Target, run *results.Run) e
 		return err
 	}
 	defer o.stop(ctx, t, inst)
+	run.Digest = inst.Digest(ctx)
 	if err := o.await(ctx, t, inst, v); err != nil {
 		return err
 	}
@@ -141,17 +154,43 @@ func (o Options) vars(t *config.Target, originAddr string) (target.Vars, error) 
 		OriginHost: cmp.Or(o.Config.Origin.Advertise, target.OriginHost(t)),
 		OriginPort: port,
 	}
-	switch {
-	case !t.Managed():
-		return v, nil
-	case t.Docker != nil && t.Docker.JoinsNetwork():
-		v.ListenPort = t.Docker.Port()
+	if !t.Managed() {
 		return v, nil
 	}
-	if v.ListenPort, err = target.FreePort(config.LoopbackHost); err != nil {
+	if v.ListenPort, err = listenPort(t); err != nil {
 		return v, fmt.Errorf("allocating a port for %s: %w", t.Name, err)
 	}
+	if v.H2CPort, err = extraPort(t, t.H2CListener, v.ListenPort+nextPort); err != nil {
+		return v, fmt.Errorf("allocating an h2c port for %s: %w", t.Name, err)
+	}
+	if v.TLSPort, err = extraPort(t, t.TLSListener, v.ListenPort+nextPort+nextPort); err != nil {
+		return v, fmt.Errorf("allocating a TLS port for %s: %w", t.Name, err)
+	}
+	v.H3 = t.H3Listener
 	return v, nil
+}
+
+// listenPort is the port a managed target's main listener binds: the container's own when it
+// joins a docker network, and otherwise any port free on this machine.
+func listenPort(t *config.Target) (int, error) {
+	if t.Docker != nil && t.Docker.JoinsNetwork() {
+		return t.Docker.Port(), nil
+	}
+	return target.FreePort(config.LoopbackHost)
+}
+
+// extraPort is the port of a listener a target has beside its main one, or zero when it does not
+// want that listener. Inside a docker network the ports are the container's own, so a fixed one
+// above the main port is free; anywhere else a free port on this machine is found.
+func extraPort(t *config.Target, wanted bool, networked int) (int, error) {
+	switch {
+	case !wanted:
+		return none, nil
+	case t.Docker != nil && t.Docker.JoinsNetwork():
+		return networked, nil
+	default:
+		return target.FreePort(config.LoopbackHost)
+	}
 }
 
 // originPort pins the origin's port when a target names one, which is how a proxy Mecone does not
@@ -190,10 +229,21 @@ func (o Options) exercise(ctx context.Context, t *config.Target, inst *target.In
 	if err != nil {
 		return err
 	}
+	// a run that names no protocol is an HTTP/1.1 run
+	asked := o.Protocols
+	if len(asked) == none {
+		asked = []proto.Proto{proto.H1}
+	}
+	protocols := reachable(t.TestedOver(asked), inst)
+	if len(protocols) == none {
+		return fmt.Errorf("none of the protocols asked for (%v) is one this target can be tested over (%v)", asked, t.Protocols)
+	}
 	r, err := client.New(client.Options{
 		Target:        inst.BaseURL,
+		Alternates:    inst.Alternates,
+		Roots:         inst.Roots,
 		OriginControl: "http://" + net.JoinHostPort(o.controlHost(), strconv.Itoa(port)),
-		Protocols:     o.Protocols,
+		Protocols:     protocols,
 		Concurrency:   o.Concurrency,
 		Timeout:       o.Timeout,
 		Insecure:      o.Insecure || (t.Proxy != nil && t.Proxy.Insecure),
@@ -207,6 +257,23 @@ func (o Options) exercise(ctx context.Context, t *config.Target, inst *target.In
 	}
 	run.Target, run.Protocols, run.Results = got.Target, got.Protocols, got.Results
 	return nil
+}
+
+// reachable keeps the protocols the target has somewhere to speak: a protocol that needs TLS is
+// left out for a target with no TLS listener, so one catalog can ask for more than every target has.
+func reachable(protocols []proto.Proto, inst *target.Instance) []proto.Proto {
+	var out []proto.Proto
+	for _, p := range protocols {
+		base := inst.BaseURL
+		if alt, ok := inst.Alternates[p]; ok {
+			base = alt
+		}
+		scheme, _, _ := strings.Cut(base, "://")
+		if p.CheckScheme(scheme) == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (o Options) stop(ctx context.Context, t *config.Target, inst *target.Instance) {

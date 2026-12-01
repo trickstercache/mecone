@@ -1,0 +1,138 @@
+group: framing
+title: Request framing
+description: >-
+  Where a proxy takes a request's content to end when the request says so in more than one way,
+  or in a way that cannot be right. A proxy and the server behind it that disagree about this is
+  how one request is smuggled inside another.
+refs: [RFC9112#6.3]
+protocols: [h1]
+tests:
+  - id: framing-both-lengths-are-read-as-chunked-or-refused
+    title: A request with both Content-Length and Transfer-Encoding is read as chunked, or refused
+    level: must
+    refs: [RFC9112#6.1, RFC9112#6.3]
+    steps:
+      # read by its Content-Length the content would be "5\r\nh", and the rest a second request
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        expect:
+          forwarded_count: {max: 1}
+          any_of:
+            - {status: 400, forwarded: false}
+            - {status: 200, forwarded_body: hello}
+
+  - id: framing-both-lengths-close-the-connection
+    title: After a request with both Content-Length and Transfer-Encoding, the connection is closed
+    level: must
+    refs: [RFC9112#6.1]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        expect:
+          connection_close: true
+
+  - id: framing-chunked-not-last-is-rejected
+    title: A request whose last transfer coding is not chunked is answered with 400
+    level: must
+    refs: [RFC9112#6.3, RFC9112#6.1]
+    steps:
+      # 501 is what a server that does not know the coding at all would say
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTransfer-Encoding: chunked, identity\r\nContent-Length: 5\r\n\r\nhello"
+        expect:
+          status: [400, 501]
+          forwarded: false
+
+  - id: framing-unknown-transfer-coding-is-rejected
+    title: A request with a transfer coding the proxy does not know is refused
+    level: must
+    refs: [RFC9112#6.3, RFC9112#6.1]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTransfer-Encoding: xchunked\r\nContent-Length: 5\r\n\r\nhello"
+        expect:
+          status: [400, 501]
+          forwarded: false
+
+  - id: framing-differing-content-lengths-are-rejected
+    title: A request with two different Content-Length values is answered with 400
+    level: must
+    refs: [RFC9112#6.3]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: framing-repeated-content-length-is-one-length
+    title: A request that repeats one Content-Length value is read with that length, or refused
+    level: must
+    refs: [RFC9112#6.3]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Length: 5, 5\r\n\r\nhello"
+        expect:
+          any_of:
+            - {status: 400, forwarded: false}
+            - {status: 200, forwarded_body: hello}
+
+  - id: framing-signed-content-length-is-rejected
+    title: A Content-Length with a sign is answered with 400
+    level: must
+    refs: [RFC9112#6.3, RFC9110#8.6]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Length: +5\r\n\r\nhello"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: framing-non-decimal-content-length-is-rejected
+    title: A Content-Length that is not a decimal number is answered with 400
+    level: must
+    refs: [RFC9112#6.3, RFC9110#8.6]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Length: 0x5\r\n\r\nhello"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: framing-content-is-not-read-as-a-second-request
+    title: Content that looks like a request reaches the origin as content, not as another request
+    level: must
+    refs: [RFC9112#6.3, RFC9112#11.2]
+    steps:
+      # the content is itself a well-formed request for a URL of this test; the origin has to
+      # see one request, the POST, and nothing that asks for /smuggled
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nContent-Type: text/plain\r\nContent-Length: ${content_length}\r\n\r\nGET ${test_path}/smuggled HTTP/1.1\r\nHost: smuggled.mecone.test\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          forwarded_count: 1
+          forwarded_method: POST
+          forwarded_target: "~^$"
+
+  - id: framing-chunk-extensions-are-ignored
+    title: Chunk extensions in a request do not disturb its content
+    level: must
+    refs: [RFC9112#7.1.1]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTransfer-Encoding: chunked\r\n\r\n5;mecone=1\r\nhello\r\n6;mecone=\"two\"\r\n world\r\n0\r\n\r\n"
+        expect:
+          status: 200
+          forwarded_body: hello world
+
+  - id: framing-overflowing-chunk-size-is-not-wrapped
+    title: A chunk size too large to represent is refused, not read as a small number
+    level: must
+    refs: [RFC9112#7.1]
+    steps:
+      # wrapped to 64 bits this size is 5, and the chunk would read as "hello"
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000005\r\nhello\r\n0\r\n\r\n"
+        expect:
+          may_fail: true
+          status: [400, 413, 500, 501, 502]
+
+  - id: framing-trailer-does-not-replace-host
+    title: A Host field sent as a trailer does not replace the request's Host
+    level: must
+    refs: [RFC9110#6.5.1, RFC9110#6.5.2]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nHost: trailer.mecone.test\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 400}
+            - {status: 200, forwarded_body: hello, forwarded_headers: ["Host: !trailer.mecone.test"]}

@@ -1,0 +1,142 @@
+group: request-line
+title: The request line and Host
+description: How a proxy reads the first line of a request and the Host field that goes with it.
+refs: [RFC9112#3]
+protocols: [h1]
+tests:
+  - id: request-line-missing-host-is-rejected
+    title: An HTTP/1.1 request with no Host field is answered with 400
+    level: must
+    refs: [RFC9112#3.2]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: request-line-repeated-host-is-rejected
+    title: A request with two Host field lines is answered with 400
+    level: must
+    refs: [RFC9112#3.2]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nHost: second.mecone.test\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: request-line-invalid-host-is-rejected
+    title: A request whose Host field is not a host is answered with 400
+    level: must
+    refs: [RFC9112#3.2]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: not a/valid host\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 400
+          forwarded: false
+
+  - id: request-line-absolute-form-is-accepted
+    title: A request target written as a whole URI is accepted
+    level: must
+    refs: [RFC9112#3.2.2]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: reached by its whole URI
+    steps:
+      - raw: "GET http://${host}${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: reached by its whole URI
+
+  - id: request-line-absolute-form-outranks-host
+    title: When the request target names a host, that host is used and the Host field is not
+    level: must
+    refs: [RFC9112#3.2.2]
+    steps:
+      # a proxy that will not serve the host the target names may refuse, and one that names the
+      # origin itself when it forwards may do that; what it may not do is forward the request
+      # under the name the Host field gave
+      - raw: "GET http://target.mecone.test${test_path} HTTP/1.1\r\nHost: field.mecone.test\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {forwarded: false}
+            - {forwarded_headers: ['Host: !~^field\.mecone\.test']}
+
+  - id: request-line-leading-empty-line-is-ignored
+    title: An empty line before the request line is ignored
+    level: should
+    refs: [RFC9112#2.2]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: after an empty line
+    steps:
+      - raw: "\r\nGET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: after an empty line
+
+  - id: request-line-whitespace-before-the-first-field-is-not-forwarded
+    title: A line that starts with whitespace right after the request line is rejected or dropped
+    level: must
+    refs: [RFC9112#2.2]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\n X-Mecone-Hidden: 1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 400, forwarded: false}
+            - {status: 200, forwarded_headers_absent: [X-Mecone-Hidden]}
+
+  - id: request-line-long-method-is-not-implemented
+    title: A method longer than any the proxy implements is answered with 501, or forwarded
+    level: should
+    refs: [RFC9112#3]
+    steps:
+      - raw: "${repeat:8192:M} ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 501, forwarded: false}
+            - {status: 200, forwarded: true}
+
+  - id: request-line-higher-minor-version-is-read-as-1-1
+    title: A request in a later HTTP/1.x minor version is handled as HTTP/1.1
+    level: should
+    refs: [RFC9110#2.5]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: handled as the version it knows
+    steps:
+      - raw: "GET ${test_path} HTTP/1.2\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: handled as the version it knows
+          http_version: HTTP/1.1
+
+  - id: request-line-unknown-major-version-is-refused
+    title: A request claiming an HTTP major version that is not spoken this way is refused
+    level: should
+    refs: [RFC9110#15.6.6, RFC9110#2.5]
+    steps:
+      - raw: "GET ${test_path} HTTP/3.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: [400, 426, 505]
+          forwarded: false
+
+  - id: request-line-asterisk-form-options
+    title: OPTIONS for the server as a whole is answered by the proxy
+    level: info
+    refs: [RFC9112#3.2.4, RFC9110#9.3.7]
+    steps:
+      - raw: "OPTIONS * HTTP/1.1\r\nHost: ${host}\r\n\r\n"
+        expect:
+          status: [200, 204]
+
+  - id: request-line-connect-is-refused
+    title: CONNECT, which asks for a tunnel, is refused by a reverse proxy
+    level: info
+    refs: [RFC9110#9.3.6]
+    steps:
+      - raw: "CONNECT tunnel.mecone.test:443 HTTP/1.1\r\nHost: tunnel.mecone.test:443\r\n\r\n"
+        expect:
+          status: [400, 403, 404, 405, 421, 501, 502, 503, 504]

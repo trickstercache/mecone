@@ -3,6 +3,11 @@
 entryPoints:
   web:
     address: ":${LISTEN_PORT}"
+  # the same routes over TLS, where HTTP/2 is chosen by ALPN
+  websecure:
+    address: ":${TLS_LISTEN_PORT}"
+    # and over QUIC on the same port number, for HTTP/3
+    http3: {}
 
 providers:
   file:

@@ -26,12 +26,18 @@ import (
 	"time"
 
 	"github.com/trickstercache/mecone/pkg/config"
+	"github.com/trickstercache/mecone/pkg/proto"
 )
 
 const (
 	proxyConf  = "proxy.conf"
 	proxyCmd   = "proxy"
 	shortGrace = 10 * time.Millisecond
+)
+
+const (
+	overflowBy = 10
+	tailShown  = 8
 )
 
 func processTarget(p *config.Process, baseDir string) *config.Target {
@@ -166,7 +172,7 @@ func TestCommandDir(t *testing.T) {
 
 func TestRing(t *testing.T) {
 	r := new(ring)
-	if _, err := r.Write([]byte(strings.Repeat("a", logLimit+10))); err != nil {
+	if _, err := r.Write([]byte(strings.Repeat("a", logLimit+overflowBy))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Write([]byte("tail")); err != nil {
@@ -174,6 +180,38 @@ func TestRing(t *testing.T) {
 	}
 	got := r.String()
 	if len(got) != logLimit || !strings.HasSuffix(got, "tail") {
-		t.Errorf("ring holds %d bytes ending %q", len(got), got[max(0, len(got)-8):])
+		t.Errorf("ring holds %d bytes ending %q", len(got), got[max(none, len(got)-tailShown):])
+	}
+}
+
+func TestStartProcessWithATLSListener(t *testing.T) {
+	v := testVars()
+	v.TLSPort = testTLSPort
+	x := &fakeExec{running: newFakeRunning()}
+	tg := processTarget(&config.Process{Start: "proxy --cert ${TLS_CERT_FILE} --key ${TLS_KEY_FILE}"}, t.TempDir())
+	inst, err := Start(t.Context(), tg, v, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inst.Stop(t.Context()) }()
+	if inst.Roots == nil || inst.Alternates[proto.H2] != testTLSURL {
+		t.Errorf("roots = %v, alternates = %v", inst.Roots, inst.Alternates)
+	}
+	// the command names the files, and they are there for the process to read
+	fields := strings.Fields(x.seen()[first].Args[second])
+	for _, file := range []string{fields[certArg], fields[keyArg]} {
+		if info, err := os.Stat(file); err != nil || info.Size() == none {
+			t.Errorf("issued file %s: %v", file, err)
+		}
+	}
+}
+
+func TestStartContainerWithATLSListener(t *testing.T) {
+	v := testVars()
+	v.TLSPort = testTLSPort
+	x := &fakeExec{out: []byte("container-id")}
+	inst, err := Start(t.Context(), dockerTarget(&config.Docker{Image: imageNginx, Network: config.NetworkHost}), v, x)
+	if err != nil || inst.Roots == nil || inst.Alternates[proto.H2] != testTLSURL {
+		t.Errorf("container roots = %v, alternates = %v, %v", inst.Roots, inst.Alternates, err)
 	}
 }

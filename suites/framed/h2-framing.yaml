@@ -1,0 +1,414 @@
+group: h2-framing
+title: HTTP/2 framing
+description: >-
+  What a proxy does with frames that are unknown, harmless, or against the rules of the protocol:
+  which it ignores, which it acknowledges, and which end the stream or the connection.
+refs: [RFC9113#4]
+protocols: [h2c, h2]
+tests:
+  - id: h2-framing-unknown-frame-type-is-ignored
+    title: A frame of a type HTTP/2 does not define is ignored
+    level: must
+    refs: [RFC9113#4.1]
+    steps:
+      - frames:
+          - {type: 0xfa, payload: "nothing a proxy knows"}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded: true
+
+  - id: h2-framing-unknown-setting-is-ignored
+    title: A setting HTTP/2 does not define is ignored
+    level: must
+    refs: [RFC9113#6.5.2]
+    steps:
+      - frames:
+          - {type: settings, settings: [{id: 0xff, value: 1}]}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded: true
+          h2: {settings_acked: true}
+
+  - id: h2-framing-settings-are-acknowledged
+    title: SETTINGS from the client are acknowledged
+    level: must
+    refs: [RFC9113#6.5.3]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded: true
+          h2: {settings_acked: true}
+
+  - id: h2-framing-ping-is-acknowledged
+    title: A PING is answered with a PING that carries the same payload
+    level: must
+    refs: [RFC9113#6.7]
+    steps:
+      - frames:
+          - {type: ping}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded: true
+          h2: {ping_acked: true}
+
+  - id: h2-framing-priority-frame-is-tolerated
+    title: A PRIORITY frame, which is no longer acted on, does not disturb the request
+    level: must
+    refs: [RFC9113#6.3, RFC9113#5.3.2]
+    steps:
+      - frames:
+          - {type: priority, stream: 3, value: 0}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded: true
+
+  - id: h2-framing-push-stays-off-when-disabled
+    title: A client that turns server push off is sent no PUSH_PROMISE
+    level: must
+    refs: [RFC9113#6.5.2, RFC9113#8.4]
+    steps:
+      - frames:
+          - {type: settings, settings: [{id: 2, value: 0}]}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded: true
+          h2: {no_push: true}
+
+  - id: h2-framing-header-block-may-span-frames
+    title: A header block split between HEADERS and CONTINUATION frames is read as one
+    level: must
+    refs: [RFC9113#6.10, RFC9113#6.2]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, end_headers: false}
+          - {type: continuation, stream: 1, fields: ["x-mecone-continued: 1"]}
+        expect:
+          status: 200
+          forwarded_headers: ["X-Mecone-Continued: 1"]
+
+  - id: h2-framing-ping-of-wrong-length-is-a-connection-error
+    title: A PING whose payload is not eight octets ends the connection with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#6.7]
+    steps:
+      - frames:
+          - {type: ping, payload: "short"}
+        expect:
+          h2: {connection_error: [FRAME_SIZE_ERROR]}
+
+  - id: h2-framing-ping-on-a-stream-is-a-connection-error
+    title: A PING sent on a stream ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.7]
+    steps:
+      - frames:
+          - {type: ping, stream: 1}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-settings-on-a-stream-is-a-connection-error
+    title: A SETTINGS frame sent on a stream ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.5]
+    steps:
+      - frames:
+          - {type: settings, stream: 1}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-settings-ack-with-payload-is-a-connection-error
+    title: A SETTINGS acknowledgment that carries a payload ends the connection with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#6.5]
+    steps:
+      - frames:
+          - {type: settings, ack: true, settings: [{id: 1, value: 4096}]}
+        expect:
+          h2: {connection_error: [FRAME_SIZE_ERROR]}
+
+  - id: h2-framing-settings-of-wrong-length-is-a-connection-error
+    title: A SETTINGS frame whose length is not a multiple of six ends the connection with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#6.5]
+    steps:
+      - frames:
+          - {type: settings, payload: "12345"}
+        expect:
+          h2: {connection_error: [FRAME_SIZE_ERROR]}
+
+  - id: h2-framing-invalid-enable-push-is-a-connection-error
+    title: An ENABLE_PUSH setting other than 0 or 1 ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.5.2]
+    steps:
+      - frames:
+          - {type: settings, settings: [{id: 2, value: 2}]}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-oversized-initial-window-is-a-connection-error
+    title: An INITIAL_WINDOW_SIZE above the largest window ends the connection with FLOW_CONTROL_ERROR
+    level: must
+    refs: [RFC9113#6.5.2]
+    steps:
+      - frames:
+          - {type: settings, settings: [{id: 4, value: 2147483648}]}
+        expect:
+          h2: {connection_error: [FLOW_CONTROL_ERROR]}
+
+  - id: h2-framing-undersized-max-frame-size-is-a-connection-error
+    title: A MAX_FRAME_SIZE below the smallest allowed ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.5.2]
+    steps:
+      - frames:
+          - {type: settings, settings: [{id: 5, value: 1024}]}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-zero-window-update-on-the-connection-is-a-connection-error
+    title: A WINDOW_UPDATE of zero for the connection ends it with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.9]
+    steps:
+      - frames:
+          - {type: window_update, value: 0}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-zero-window-update-on-a-stream-is-an-error
+    title: A WINDOW_UPDATE of zero for a stream resets it with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.9]
+    steps:
+      # the stream is the least that has to end; a proxy may end the connection for it
+      - frames:
+          - {type: headers, stream: 1, request: POST}
+          - {type: window_update, stream: 1, value: 0}
+        expect:
+          h2: {error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-window-overflow-is-a-connection-error
+    title: WINDOW_UPDATE frames that take the connection window past its maximum end the connection with FLOW_CONTROL_ERROR
+    level: must
+    refs: [RFC9113#6.9.1]
+    steps:
+      - frames:
+          - {type: window_update, value: 2147483647}
+          - {type: window_update, value: 2147483647}
+        expect:
+          h2: {connection_error: [FLOW_CONTROL_ERROR]}
+
+  - id: h2-framing-window-update-of-wrong-length-is-a-connection-error
+    title: A WINDOW_UPDATE whose payload is not four octets ends the connection with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#6.9]
+    steps:
+      - frames:
+          - {type: window_update, payload: "12"}
+        expect:
+          h2: {connection_error: [FRAME_SIZE_ERROR]}
+
+  - id: h2-framing-oversized-frame-is-a-frame-size-error
+    title: A DATA frame larger than the proxy accepts is answered with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#4.2]
+    steps:
+      # the largest frame the protocol can describe. A proxy that has said it takes frames that
+      # large may serve the request, or refuse that much content as it would from any client;
+      # any other has to object to the frame, and with this error
+      - frames:
+          - {type: headers, stream: 1, request: POST}
+          - {type: data, stream: 1, data_size: 16777215, end_stream: true}
+        expect:
+          any_of:
+            - {h2: {error: [FRAME_SIZE_ERROR]}}
+            - {status: [200, 413]}
+
+  - id: h2-framing-even-stream-id-is-a-connection-error
+    title: A stream opened by the client with an even identifier ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#5.1.1]
+    steps:
+      - frames:
+          - {type: headers, stream: 2, request: GET, end_stream: true}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-lower-stream-id-is-a-connection-error
+    title: A stream opened with a lower identifier than one already used ends the connection
+    level: must
+    refs: [RFC9113#5.1.1]
+    steps:
+      - frames:
+          - {type: headers, stream: 5, request: GET, end_stream: true, pause: 300ms}
+          - {type: headers, stream: 3, request: GET, end_stream: true}
+        # opening a stream closes every lower one that was never used, so a proxy may call this a
+        # frame on a closed stream; either way the connection cannot go on
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR, STREAM_CLOSED]}
+
+  - id: h2-framing-headers-on-stream-zero-is-a-connection-error
+    title: A HEADERS frame on stream zero ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.2]
+    steps:
+      - frames:
+          - {type: headers, stream: 0, request: GET, end_stream: true}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-data-on-an-idle-stream-is-a-connection-error
+    title: A DATA frame on a stream that was never opened ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#5.1]
+    steps:
+      - frames:
+          - {type: data, stream: 1, data: "hello", end_stream: true}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-data-after-end-of-stream-is-a-stream-closed-error
+    title: A DATA frame on a stream the client has already ended is answered with STREAM_CLOSED
+    level: must
+    refs: [RFC9113#5.1]
+    responses:
+      slow:
+        headers: ["Cache-Control: no-store"]
+        body: not yet sent when the stray frame arrives
+        delay: 1s
+    steps:
+      # the origin is still thinking, so the stream is half closed, not finished and forgotten
+      - frames:
+          - {type: headers, stream: 1, request: POST, end_stream: true, pause: 200ms}
+          - {type: data, stream: 1, data: "too late", end_stream: true}
+        expect:
+          h2: {error: [STREAM_CLOSED]}
+
+  - id: h2-framing-rst-stream-on-an-idle-stream-is-a-connection-error
+    title: An RST_STREAM for a stream that was never opened ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.4]
+    steps:
+      - frames:
+          - {type: rst_stream, stream: 1, value: 8}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-rst-stream-of-wrong-length-is-a-connection-error
+    title: An RST_STREAM whose payload is not four octets ends the connection with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#6.4]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: POST}
+          - {type: rst_stream, stream: 1, payload: "12"}
+        expect:
+          h2: {connection_error: [FRAME_SIZE_ERROR]}
+
+  - id: h2-framing-priority-of-wrong-length-is-a-frame-size-error
+    title: A PRIORITY frame whose payload is not five octets is answered with FRAME_SIZE_ERROR
+    level: must
+    refs: [RFC9113#6.3]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: POST}
+          - {type: priority, stream: 1, payload: "1234"}
+        expect:
+          h2: {error: [FRAME_SIZE_ERROR]}
+
+  - id: h2-framing-priority-on-stream-zero-is-a-connection-error
+    title: A PRIORITY frame on stream zero ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.3]
+    steps:
+      - frames:
+          - {type: priority, stream: 0, value: 1}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-interrupted-header-block-is-a-connection-error
+    title: Another frame in the middle of a header block ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.10, RFC9113#6.2]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, end_headers: false}
+          - {type: ping}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-stray-continuation-is-a-connection-error
+    title: A CONTINUATION frame with no header block to continue ends the connection with PROTOCOL_ERROR
+    level: must
+    refs: [RFC9113#6.10]
+    steps:
+      - frames:
+          - {type: continuation, stream: 1, fields: ["x-mecone: 1"]}
+        expect:
+          h2: {connection_error: [PROTOCOL_ERROR]}
+
+  - id: h2-framing-undecodable-header-block-is-a-compression-error
+    title: A header block that cannot be decompressed ends the connection with COMPRESSION_ERROR
+    level: must
+    refs: [RFC9113#4.3]
+    steps:
+      # an index into the header table far beyond anything it holds
+      - frames:
+          - {type: headers, stream: 1, end_stream: true, payload: "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"}
+        expect:
+          h2: {connection_error: [COMPRESSION_ERROR]}
+
+  - id: h2-framing-invalid-preface-ends-the-connection
+    title: A connection that does not open with the client preface is ended
+    level: must
+    refs: [RFC9113#3.4]
+    steps:
+      - preface: "PRI * HTTP/2.0\r\n\r\nXX\r\n\r\n"
+        expect:
+          h2: {rejected: true}
+
+  - id: h2-framing-ping-flood-is-tolerated
+    title: A thousand PING frames in a row do not stop the request that follows
+    level: info
+    refs: [RFC9113#10.5, RFC9113#6.7]
+    steps:
+      # whether the proxy puts up with this or ends the connection is its own choice; this
+      # records which, by whether the request that follows is still answered
+      - frames:
+          - {type: ping, repeat: 1000}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+
+  - id: h2-framing-settings-flood-is-tolerated
+    title: A thousand SETTINGS frames in a row do not stop the request that follows
+    level: info
+    refs: [RFC9113#10.5, RFC9113#6.5]
+    steps:
+      # whether the proxy puts up with this or ends the connection is its own choice; this
+      # records which, by whether the request that follows is still answered
+      - frames:
+          - {type: settings, repeat: 1000}
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+
+  - id: h2-framing-continuation-flood-is-tolerated
+    title: A header block spread over a thousand CONTINUATION frames is still read
+    level: info
+    refs: [RFC9113#10.5, RFC9113#6.10]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, end_headers: false}
+          - {type: continuation, stream: 1, end_headers: false, fields: ["x-mecone-filler: 1"], repeat: 1000}
+          - {type: continuation, stream: 1}
+        expect:
+          status: 200

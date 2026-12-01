@@ -56,7 +56,6 @@ tests:
 )
 
 const (
-	dirPerm      = 0o750
 	testFilePerm = 0o600
 
 	cmdClient  = "client"
@@ -67,7 +66,7 @@ const (
 	cmdRun     = "run"
 	cmdVersion = "version"
 
-	flagBaseline = "-baseline"
+	argBaseline  = "-baseline"
 	flagBogus    = "-bogus"
 	argFormat    = "-format"
 	argLevels    = "-levels"
@@ -79,9 +78,11 @@ const (
 	flagTarget   = "-target"
 	argTests     = "-tests"
 
-	testGet   = "basics-get"
-	testReuse = "basics-reuse"
-	formatXML = "xml"
+	testGet = "basics-get"
+
+	unchangedOutcomes = "No outcomes changed."
+	testReuse         = "basics-reuse"
+	formatXML         = "xml"
 
 	anyLoopbackPort = "127.0.0.1:0"
 	noAddr          = ""
@@ -197,8 +198,8 @@ func TestRunAndReport(t *testing.T) {
 		{name: "run json", args: []string{cmdRun, argSuitesDir, dir, argJSON, all, argFormat, formatJSON}, code: exitOK, want: []string{`"overall"`}},
 		{name: "run yaml", args: []string{cmdRun, argSuitesDir, dir, argYAML, allYAML}, code: exitOK},
 		{
-			name: "report baseline", args: []string{cmdReport, flagBaseline, all, all}, code: exitOK,
-			want: []string{"# Mecone results", "No outcomes changed."},
+			name: "report baseline", args: []string{cmdReport, argBaseline, all, all}, code: exitOK,
+			want: []string{"# Mecone results", unchangedOutcomes},
 		},
 		{name: "report min-must met", args: []string{cmdReport, argFormat, formatJSON, flagMinMust, "100", all}, code: exitOK},
 		{name: "run may only", args: []string{cmdRun, argSuitesDir, dir, argTests, testReuse, argJSON, mayOnly}, code: exitOK},
@@ -206,7 +207,7 @@ func TestRunAndReport(t *testing.T) {
 		{name: "report without file", args: []string{cmdReport}, code: exitUsage},
 		{name: "report bad format", args: []string{cmdReport, argFormat, formatXML, all}, code: exitFailure},
 		{name: "report missing file", args: []string{cmdReport, missing}, code: exitFailure},
-		{name: "report missing baseline", args: []string{cmdReport, flagBaseline, missing, all}, code: exitFailure},
+		{name: "report missing baseline", args: []string{cmdReport, argBaseline, missing, all}, code: exitFailure},
 		{name: "run bad format", args: []string{cmdRun, argFormat, formatXML, argSuitesDir, dir}, code: exitFailure},
 		{name: "run without listen", args: []string{cmdRun, flagListen, noAddr, argSuitesDir, dir}, code: exitFailure},
 		{name: "run bad listen", args: []string{cmdRun, flagListen, "127.0.0.1:-1", argSuitesDir, dir}, code: exitFailure},

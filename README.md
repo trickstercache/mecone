@@ -16,8 +16,17 @@ make industry-test
 
 ### State of the Industry Reports
 
-We will run and publish quarterly 'State of the Industry' reports to this space, using the `industry-test` catalog. As Mecone evolves to include more exhaustive test cases, scores will change over time. For verification, run this report locally with `make industry-wide` and the results will be published to `catalogs/industry-wide/reports`.
+We run and publish quarterly 'State of the Industry' reports to this space, using the `industry-wide` catalog. For verification, run the catalog locally with `make industry-test`; the results are written to `catalogs/industry-wide/reports`.
 
+As Mecone gains tests, scores move for a reason that has nothing to do with the products. So a quarter in which both the products and the tests changed is published as two reports, each changing one thing:
+
+1. **Part 1** tests the newest release of each product with the previous report's tests, and is compared with the previous report. Every change in it comes from a product.
+2. **Part 2** tests those same releases with the new tests, and is compared with part 1. Every change in it comes from the tests. Part 2 is what the next quarter is compared against.
+
+Each report is produced by `make soti REPORT=<report file>` from a small report file in `soti/` that holds its title, introduction and notes, and its results are kept in `soti/data/`.
+
+* [2026 Q4 State of the Industry Report, part 2: expanded tests](./soti/2026-q4-soti-part2.md)
+* [2026 Q4 State of the Industry Report, part 1: product updates](./soti/2026-q4-soti-part1.md)
 * [2026 Q3 State of the Industry Report](./soti/2026-q3-soti.md)
 
 ## Why "Mecone"?
@@ -28,7 +37,7 @@ Trickster was originally written to accelerate Prometheus, and the Prometheus of
 
 ```mermaid
 flowchart LR
-  C["mecone client"] -- "test requests<br/>h1 · h2 · h2c" --> P["proxy / cache<br/>under test"]
+  C["mecone client"] -- "test requests<br/>h1 · h2 · h2c · h3" --> P["proxy / cache<br/>under test"]
   P -- "forwarded requests" --> O["mecone origin"]
   C -. "control plane:<br/>scripts and request logs" .-> O
 ```
@@ -45,11 +54,11 @@ Each test gets its own ID, and therefore its own URLs, so tests never interfere 
 ## Features
 
 - **Both legs observed.** Assertions cover what the client received and what the origin received, so Mecone can test forwarding behavior (hop-by-hop fields, `Via`, conditional revalidation) as well as caching.
-- **Protocols.** The client speaks HTTP/1.1, HTTP/2 over TLS and h2c toward the proxy. The origin serves HTTP/1.1, h2c and HTTP/2 over TLS, and records which one the proxy used. HTTP/3 is planned.
+- **Protocols.** The client speaks HTTP/1.1, HTTP/2 over TLS, h2c and HTTP/3 toward the proxy. The origin serves the same four, and records which one the proxy used. For tests about malformed messages the client can also write an HTTP/1.x request byte for byte, and an HTTP/2 or HTTP/3 request frame by frame.
 - **A realistic origin.** By default the origin answers conditional requests with `304` as RFC 9110 prescribes, and can serve byte ranges (`206` and `416`). It can also send 1xx interim responses and trailers, delay a response, or drop the connection.
 - **Scored by requirement level.** Each test is tagged `must`, `should`, `may` or `info` after RFC 2119. Mecone reports a pass rate per level and a weighted score, per suite and overall.
 - **Declarative tests.** Tests are short YAML files, validated strictly when they load and embedded in the binary. You can load your own with `-suites-dir`.
-- **Built for CI.** A run prints only a score table per target; the per-test findings go to the JSON, YAML, CSV and Markdown files you name. You can compare a run against a baseline and set a minimum `must` pass rate as a CI gate.
+- **Built for CI.** A run prints only a score table per target; the per-test findings go to the JSON, YAML, CSV and Markdown files you name. You can compare a run against a baseline, see how every target's and suite's score changed, and set a minimum `must` pass rate as a CI gate.
 
 ## Quick start
 
@@ -116,11 +125,15 @@ A configuration file with no targets only supplies defaults for the flags, and a
 
 `catalogs/selftest/` points the client at Mecone's own origin, so the "proxy" under test is the origin itself. It measures no proxy; it exercises the harness end to end and pins what the suites do with no intermediary in the path. `make selftest` runs it.
 
-`catalogs/trickster-baseline/` measures Trickster against itself: the newest release in docker, and whatever Trickster is running on this machine. `make trickster-test` runs it the same way. The local instance is not started or configured by Mecone, so the catalog file says what it expects of it.
+`catalogs/trickster-baseline/` measures Trickster against itself: the newest release in docker, and whatever Trickster is running on this machine. `make trickster-baseline-test` runs it the same way. The local instance is not started or configured by Mecone, so the catalog file says what it expects of it.
+
+`catalogs/trickster-versions/` sets every Trickster 2.x release and `main` side by side, each as a cache and as a plain proxy, to show whether a release gained or lost compliance against the ones before it. `make trickster-versions-test` runs it.
+
+`catalogs/upstream-h2/` holds the proxies that can speak HTTP/2 to their origin, configured to do so, to measure how each translates between HTTP versions. `make upstream-h2-test` runs it.
 
 ### Timings and CSV output
 
-Every request records what it cost the client: time to first byte, total time, whether the connection was reused, and bytes read. These are reported only — no outcome, pass rate or score depends on them. `-csv` writes one row per request, across every target, for analysis elsewhere:
+Every request records what it cost the client: time to first byte, total time, whether the connection was reused, and bytes read. These are reported, not scored: a proxy gains nothing for being fast. A timing decides an outcome only where a test sets an explicit `elapsed` bound, for the few requirements that are about time. `-csv` writes one row per request, across every target, for analysis elsewhere:
 
 ```bash
 bin/mecone run -config catalog.yaml -json results.json -yaml results.yaml -csv rows.csv
@@ -163,7 +176,7 @@ bin/mecone report -baseline previous.json -md report.md results.json
 | `mecone client` | Run tests through the proxy under test against a remote origin, or a `-config` catalog |
 | `mecone run` | Run an origin and the client together in one process, or a `-config` catalog |
 | `mecone list` | List the available tests, filtered by suite, ID pattern or level |
-| `mecone report` | Score a results file, compare it to a baseline, enforce `-min-must` |
+| `mecone report` | Score a results file, compare it to a baseline, enforce `-min-must`, render a published report from its report file |
 | `mecone version` | Print version information |
 
 Run `mecone <command> -h` for each command's flags.
@@ -172,14 +185,17 @@ Run `mecone <command> -h` for each command's flags.
 
 | Suite | Covers |
 |---|---|
-| `caching` | Storing, reusing, validating and invalidating responses in a shared cache, including `Vary`, cache directives and stale serving (RFC 9111, RFC 5861, RFC 8246) |
+| `caching` | Storing, reusing, validating and invalidating responses in a shared cache, including `Vary`, cache directives, stale serving and the QUERY method (RFC 9111, RFC 5861, RFC 8246, RFC 10008). `No-Vary-Search`, still an Internet-Draft, is observed and not scored |
 | `ranges` | Byte ranges and partial content, including ranges from stored responses (RFC 9110 §14) |
-| `intermediary` | What a proxy must add, remove or relay when it forwards messages (RFC 9110 §5.3, §7.6, §15.2) |
+| `intermediary` | What a proxy must add, remove, relay or leave alone when it forwards messages, whether content arrives whole, and what it does when the origin fails or sends an invalid message (RFC 9110 §5, §6, §7.6, §7.7, §11.6, §15.2, §15.6; RFC 9112 §2, §5–§8) |
 | `cache-status` | How a cache reports its own handling of a request (RFC 9211) |
 | `targeted` | Cache-control fields addressed to one kind of cache, such as `CDN-Cache-Control` (RFC 9213) |
 | `semantics` | Observable HTTP message semantics and valid-message framing across HTTP/1.1 and HTTP/2 (RFC 9110, RFC 9112, RFC 9113) |
+| `proxy-status` | How an intermediary reports its own handling of a response and the errors it met (RFC 9209) |
+| `http1` | How a proxy reads malformed, ambiguous and HTTP/1.0 requests, what it does with the connection afterwards, and whether what it writes back is well formed, using requests written byte for byte (RFC 9112, RFC 1945) |
+| `framed` | How a proxy treats requests that are malformed as HTTP/2 or HTTP/3 messages, and HTTP/2 frames that break the protocol's rules, using requests written frame by frame (RFC 9113, RFC 9114) |
 
-Planned suites include request collapsing, malformed HTTP/2 frame handling, and HTTP/3.
+Still to come: HTTP/3's own framing and QPACK rules, which the present tests leave to the QUIC library.
 
 ## Writing tests
 
@@ -230,6 +246,9 @@ pkg/cli/           command-line interface
 pkg/config/        configuration file: run defaults, origin settings, target catalog
 pkg/protocol/      wire contract shared by client and origin (paths, headers, JSON documents)
 pkg/proto/         protocol names (h1, h2, h2c, h3) and client transports
+pkg/rawhttp/       HTTP/1.x client that writes bytes as given and reads replies strictly
+pkg/rawh2/         HTTP/2 client that writes frames as described
+pkg/rawh3/         HTTP/3 client that writes requests with field lines as given
 pkg/testdef/       test definition schema and validation
 pkg/corpus/        loading, validating and selecting suites
 pkg/origin/        origin role: control plane, scripted responses, request log

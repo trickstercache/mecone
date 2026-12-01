@@ -1,0 +1,5 @@
+id: proxy-status
+title: Proxy-Status Reporting
+description: >-
+  How an intermediary describes its own handling of a response, and the errors it met, in the
+  Proxy-Status response header field, per RFC 9209.

@@ -1,0 +1,137 @@
+group: output
+title: What the proxy writes
+description: >-
+  Whether the proxy's own responses are valid HTTP/1.1, read by a client that forgives nothing:
+  line endings, field syntax, framing, and nothing after a response that can have no content.
+refs: [RFC9112#2.2]
+protocols: [h1]
+tests:
+  - id: output-response-is-well-formed
+    title: A forwarded response is well-formed HTTP/1.1
+    level: must
+    refs: [RFC9112#2.2, RFC9112#5, RFC9112#6.2]
+    responses:
+      plain:
+        headers:
+          - "Cache-Control: no-store"
+          - "X-Mecone-List: a"
+          - "X-Mecone-List: b"
+        body: every line of this was checked
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: every line of this was checked
+          well_formed: true
+
+  - id: output-chunked-response-is-well-formed
+    title: A response relayed from a chunked origin response is framed correctly, and only one way
+    level: must
+    refs: [RFC9112#7.1, RFC9112#6.2]
+    responses:
+      pieces:
+        headers: ["Cache-Control: no-store"]
+        body_size: 5000
+        chunk_size: 700
+        trailers: ["Mecone-Checksum: abc123"]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTE: trailers\r\n\r\n"
+        expect:
+          status: 200
+          body_of: pieces
+          well_formed: true
+
+  - id: output-head-response-has-nothing-after-its-header-section
+    title: Nothing follows the header section of a response to HEAD
+    level: must
+    refs: [RFC9112#6.3, RFC9110#9.3.2]
+    responses:
+      described:
+        headers: ["Cache-Control: no-store"]
+        body: this content is not sent
+    steps:
+      - raw: "HEAD ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          well_formed: true
+
+  - id: output-204-from-origin-with-content-is-not-relayed-with-it
+    title: Content the origin wrongly sends after a 204 does not reach the client
+    level: must
+    refs: [RFC9112#6.3]
+    responses:
+      wrong:
+        raw: "HTTP/1.1 204 No Content\r\nContent-Length: 5\r\nCache-Control: no-store\r\n\r\nhello"
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 204, well_formed: true}
+            - {status: [500, 502, 503, 504], well_formed: true}
+
+  - id: output-304-has-nothing-after-its-header-section
+    title: A conditional request is answered with a well-formed response, with nothing after a 304
+    level: must
+    refs: [RFC9112#6.3, RFC9110#15.4.5]
+    responses:
+      tagged:
+        headers: ["Cache-Control: no-store", 'ETag: "v1"']
+        body: not sent when the tag matches
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nIf-None-Match: \"v1\"\r\n\r\n"
+        # a proxy that answers the condition with the whole response is judged on that instead
+        expect:
+          status: [200, 304]
+          well_formed: true
+
+  - id: output-obs-fold-from-origin-is-not-relayed
+    title: A folded field line from the origin is unfolded before it is forwarded, or the response refused
+    level: must
+    refs: [RFC9112#5.2]
+    responses:
+      folded:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nCache-Control: no-store\r\nX-Mecone-Folded: first\r\n second\r\n\r\nhello"
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {status: 502}
+            - {status: 200, body: hello, well_formed: true, headers: ['X-Mecone-Folded: ~^first +second$']}
+
+  - id: output-both-framings-from-origin-are-not-relayed
+    title: A response the origin framed both ways is forwarded framed one way, or refused
+    level: must
+    refs: [RFC9112#6.3, RFC9112#6.2]
+    responses:
+      both:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {status: [500, 502, 503, 504]}
+            - {status: 200, body: hello, well_formed: true}
+
+  - id: output-whitespace-before-colon-from-origin-is-not-relayed
+    title: Whitespace before a colon in an origin field line does not appear in what is forwarded
+    level: must
+    refs: [RFC9112#5.1]
+    responses:
+      spaced:
+        raw: "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nCache-Control: no-store\r\nX-Mecone-Spaced : value\r\n\r\nhello"
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          any_of:
+            - {status: [500, 502, 503, 504]}
+            - {status: 200, body: hello, well_formed: true}
+
+  - id: output-error-response-is-well-formed
+    title: The proxy's own answer to a malformed request is well-formed HTTP/1.1
+    level: must
+    refs: [RFC9112#2.2, RFC9110#15.5.1]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nMecone-Step: ${step}\r\nX-Mecone-Spaced : 1\r\n\r\n"
+        expect:
+          status: 400
+          well_formed: true

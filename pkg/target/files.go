@@ -17,46 +17,49 @@
 package target
 
 import (
+	"archive/tar"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/trickstercache/mecone/pkg/config"
 )
 
 const (
-	filePerm = 0o644
-	dirPerm  = 0o755
+	// files written on this machine are read only by the proxy this user starts
+	filePerm = 0o600
+	dirPerm  = 0o750
+
+	// containerFileMode lets a proxy read its configuration whichever user it runs as in a container
+	containerFileMode = 0o644
+	archiveRoot       = "/"
 )
 
-type placement int
-
-const (
-	inPlace placement = iota
-	staged
-)
-
-// rendered is one configuration file written for a target: where it lives on this machine, and
-// where the target reads it from.
+// rendered is one configuration file prepared for a target: where the target reads it from, and
+// its content with every template expanded.
 type rendered struct {
-	host   string
-	target string
+	target  string
+	content []byte
 }
 
-// renderFiles writes each file with its templates expanded. Target paths are resolved first, so a
+// renderFiles prepares each file without writing anything. Target paths are resolved first, so a
 // file's content can refer to ${CONFIG_FILE}, which names the first file the target reads.
-func renderFiles(files []config.File, v Vars, baseDir string, where placement) ([]rendered, Vars, error) {
+func renderFiles(files []config.File, v Vars, baseDir string) ([]rendered, Vars, error) {
 	if len(files) == none {
 		return nil, v, nil
 	}
 	out := targetPaths(files, v)
 	v.ConfigFile = out[none].target
 	for i, f := range files {
-		out[i].host = hostPath(out[i].target, v.WorkDir, i, where)
-		if err := writeFile(f, v, baseDir, out[i].host); err != nil {
+		content, err := fileContent(f, baseDir)
+		if err != nil {
 			return nil, v, err
 		}
+		out[i].content = []byte(v.Expand(content))
 	}
 	return out, v, nil
 }
@@ -72,23 +75,44 @@ func targetPaths(files []config.File, v Vars) []rendered {
 	return out
 }
 
-func hostPath(target, workDir string, i int, where placement) string {
-	if where == inPlace {
-		return target
+// writeFiles puts rendered files on this machine, where a process started here reads them.
+func writeFiles(files []rendered) error {
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f.target), dirPerm); err != nil {
+			return err
+		}
+		if err := os.WriteFile(f.target, f.content, filePerm); err != nil {
+			return err
+		}
 	}
-	// a staged file is written beside the others, so one mount carries them all into a container
-	return filepath.Join(workDir, fmt.Sprintf("%d-%s", i, filepath.Base(target)))
+	return nil
 }
 
-func writeFile(f config.File, v Vars, baseDir, host string) error {
-	content, err := fileContent(f, baseDir)
-	if err != nil {
-		return err
+// archive packs rendered files as a tar stream rooted at /, the form in which they are copied
+// into a container. Nothing is written on this machine, and inside the container each file is
+// owned by root and readable by all, whatever this user's umask or the host's file sharing does.
+func archive(files []rendered, now time.Time) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, f := range files {
+		hdr := &tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     strings.TrimPrefix(f.target, archiveRoot),
+			Mode:     containerFileMode,
+			Size:     int64(len(f.content)),
+			ModTime:  now,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(f.content); err != nil {
+			return nil, err
+		}
 	}
-	if err := os.MkdirAll(filepath.Dir(host), dirPerm); err != nil {
-		return err
+	if err := tw.Close(); err != nil {
+		return nil, err
 	}
-	return os.WriteFile(host, []byte(v.Expand(content)), filePerm)
+	return buf.Bytes(), nil
 }
 
 func fileContent(f config.File, baseDir string) (string, error) {

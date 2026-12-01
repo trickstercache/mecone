@@ -1,0 +1,114 @@
+group: no-vary-search
+title: No-Vary-Search
+description: >-
+  Whether a cache uses No-Vary-Search to treat URLs that differ only in query parameters the
+  origin called irrelevant as the same resource, and whether it ever widens a match beyond what
+  the origin said. The field is still an Internet-Draft, so everything here is an observation:
+  it is reported and never scored.
+refs: [draft-ietf-httpbis-no-vary-search-11#7]
+tests:
+  - id: no-vary-search-ignored-parameter-is-not-in-the-key
+    title: A request that differs only in a parameter the origin said to ignore can reuse the stored response
+    level: info
+    requires: [storage-reuse-fresh]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'No-Vary-Search: params=("utm_source")'
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'No-Vary-Search: params=("utm_source")'
+        body: the second response
+    steps:
+      - arrange: true
+        query: id=7&utm_source=mail
+        respond_with: first
+        expect: {status: 200, body: the first response, forwarded: true}
+      - query: id=7&utm_source=search
+        respond_with: second
+        expect:
+          status: 200
+          body: the first response
+          forwarded: false
+
+  - id: no-vary-search-key-order-is-ignored
+    title: A request whose parameters come in another order can reuse the stored response when the origin said order does not matter
+    level: info
+    requires: [storage-reuse-fresh]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "No-Vary-Search: key-order"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "No-Vary-Search: key-order"
+        body: the second response
+    steps:
+      - arrange: true
+        query: a=1&b=2
+        respond_with: first
+        expect: {status: 200, body: the first response, forwarded: true}
+      - query: b=2&a=1
+        respond_with: second
+        expect:
+          status: 200
+          body: the first response
+          forwarded: false
+
+  - id: no-vary-search-other-parameters-stay-in-the-key
+    title: A parameter the origin did not name still tells two URLs apart
+    level: info
+    refs: [RFC9111#4, draft-ietf-httpbis-no-vary-search-11#6]
+    responses:
+      seven:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'No-Vary-Search: params=("utm_source")'
+        body: item seven
+      eight:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - 'No-Vary-Search: params=("utm_source")'
+        body: item eight
+    steps:
+      - arrange: true
+        query: id=7&utm_source=mail
+        respond_with: seven
+        expect: {status: 200, body: item seven, forwarded: true}
+      - query: id=8&utm_source=mail
+        respond_with: eight
+        expect:
+          status: 200
+          body: item eight
+
+  - id: no-vary-search-unparseable-field-changes-nothing
+    title: A No-Vary-Search value that does not parse leaves every parameter in the key
+    level: info
+    refs: [RFC9111#4, draft-ietf-httpbis-no-vary-search-11#5.2]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "No-Vary-Search: params=utm_source"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "No-Vary-Search: params=utm_source"
+        body: the second response
+    steps:
+      - arrange: true
+        query: id=7&utm_source=mail
+        respond_with: first
+        expect: {status: 200, body: the first response, forwarded: true}
+      - query: id=7&utm_source=search
+        respond_with: second
+        expect:
+          status: 200
+          body: the second response

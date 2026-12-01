@@ -181,3 +181,105 @@ tests:
           status: 200
           body: the cdn may keep this
           forwarded: false
+
+  - id: targeted-private-is-honored
+    title: private in a targeted field keeps a shared cache from reusing the response
+    level: must
+    refs: [RFC9213#2.2]
+    requires: [targeted-cdn-cache-control-is-used]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "CDN-Cache-Control: private"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "CDN-Cache-Control: private"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: targeted-must-revalidate-is-honored
+    title: must-revalidate in a targeted field stops a stale response from being served
+    level: must
+    refs: [RFC9213#2.2]
+    requires: [targeted-cdn-cache-control-is-used]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: max-age=3600, stale-while-revalidate=300"
+          - "CDN-Cache-Control: max-age=1, must-revalidate"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: max-age=3600, stale-while-revalidate=300"
+          - "CDN-Cache-Control: max-age=1, must-revalidate"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: targeted-expires-is-ignored
+    title: Expires is ignored when a targeted field sets the policy
+    level: must
+    refs: [RFC9213#2.2]
+    requires: [targeted-cdn-cache-control-is-used]
+    responses:
+      first:
+        headers:
+          - "Expires: ${now+1h}"
+          - "CDN-Cache-Control: max-age=1"
+        body: the first response
+      second:
+        headers:
+          - "Expires: ${now+1h}"
+          - "CDN-Cache-Control: max-age=1"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - wait: 2s
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response
+
+  - id: targeted-decimal-max-age-is-not-consumed
+    title: A targeted max-age that is not a whole number is not used
+    level: should
+    refs: [RFC9213#2.1]
+    requires: [targeted-cdn-cache-control-is-used]
+    responses:
+      first:
+        headers:
+          - "Cache-Control: no-store"
+          - "CDN-Cache-Control: max-age=3600.5"
+        body: the first response
+      second:
+        headers:
+          - "Cache-Control: no-store"
+          - "CDN-Cache-Control: max-age=3600.5"
+        body: the second response
+    steps:
+      - arrange: true
+        respond_with: first
+        expect: {forwarded: true}
+      - respond_with: second
+        expect:
+          forwarded: true
+          body: the second response

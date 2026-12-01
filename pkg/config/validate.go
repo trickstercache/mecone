@@ -34,7 +34,9 @@ const (
 	maxStatus = 999
 	maxPort   = 65535
 	oneKind   = 1
-	pidVar    = "${PID}"
+	// firstTarget numbers the catalog's targets from one in messages
+	firstTarget = 1
+	pidVar      = "${PID}"
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
@@ -45,7 +47,7 @@ func (c *Config) Validate() error {
 	seen := make(map[string]bool, len(c.Targets))
 	for i, t := range c.Targets {
 		if t == nil {
-			errs = append(errs, fmt.Errorf("target %d is empty", i+1))
+			errs = append(errs, fmt.Errorf("target %d is empty", i+firstTarget))
 			continue
 		}
 		if seen[t.Name] {
@@ -98,6 +100,28 @@ func (t *Target) validate() []error {
 	}
 	if t.Settle < none {
 		errs = append(errs, errors.New("settle must not be negative"))
+	}
+	return append(errs, t.validateProtocols()...)
+}
+
+func (t *Target) validateProtocols() []error {
+	var errs []error
+	for _, p := range t.Protocols {
+		if _, err := proto.Parse(string(p)); err != nil {
+			errs = append(errs, fmt.Errorf("protocols: %w", err))
+		}
+	}
+	return append(errs, t.validateListeners()...)
+}
+
+// validateListeners checks the extra listeners a target asks for, which only one Mecone starts can have.
+func (t *Target) validateListeners() []error {
+	var errs []error
+	if t.H3Listener && !t.TLSListener {
+		errs = append(errs, errors.New("h3_listener serves HTTP/3 on the TLS port, so it needs tls_listener"))
+	}
+	if (t.H2CListener || t.TLSListener) && !t.Managed() {
+		errs = append(errs, errors.New("h2c_listener and tls_listener are for a target Mecone starts; a proxy already running has one url"))
 	}
 	return errs
 }

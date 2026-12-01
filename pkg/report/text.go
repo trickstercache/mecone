@@ -18,6 +18,7 @@ package report
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"strings"
@@ -31,6 +32,10 @@ const (
 	textHeader  = "Suite\tScore\tMUST\tSHOULD\tMAY\tInconclusive\tSkipped\tErrors\n"
 	textTargets = "Target\tScore\tMUST\tSHOULD\tMAY\tInconclusive\tSkipped\tErrors\n"
 	textRow     = "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\n"
+
+	textLine     = "%s\n"
+	textDeltas   = "Target\tVersion\tScore\tPrevious version\tPrevious score\tChange\tChange %\n"
+	textDeltaRow = "%s\t%s\t%s\t%s\t%s\t%s\t%s\n"
 
 	changesHeading = "Changes from baseline:\n"
 	noChanges      = "No outcomes changed.\n"
@@ -57,12 +62,13 @@ const (
 // Markdown, JSON and CSV reports.
 func Text(w io.Writer, rep, baseline *results.Report) error {
 	base := newBaselines(rep, baseline)
-	var b []byte
+	b := appendTextTitle(nil, rep.Title)
 	many := len(rep.Runs) > singleRun
 	if many {
 		b = append(b, divider...)
 		b = append(b, "All Targets Summary\n\n"...)
 		b = appendTextTargets(b, rep.Runs)
+		b = appendTextComparison(b, rep, baseline)
 	}
 	for _, run := range rep.Runs {
 		if len(b) > empty {
@@ -79,8 +85,46 @@ func Text(w io.Writer, rep, baseline *results.Report) error {
 	}
 	// the notice wraps to the tables above it, whose width only tabwriter knows
 	body = appendTextNotice(body, rep.Notice, widestLine(body))
+	body = appendTextNoteCount(body, len(rep.Notes))
 	_, err = w.Write(body)
 	return err
+}
+
+func appendTextTitle(b []byte, title string) []byte {
+	if title == unset {
+		return b
+	}
+	return fmt.Appendf(b, "%s\n\n", title)
+}
+
+// appendTextComparison follows the table of targets with how each one's score moved against the
+// baseline; the per-suite rows are left to the Markdown report.
+func appendTextComparison(b []byte, rep, baseline *results.Report) []byte {
+	if baseline == nil {
+		return b
+	}
+	b = fmt.Appendf(b, "\nChanges since %s\n\n", baselineLabel(rep, baseline))
+	for _, line := range Differences(rep, baseline) {
+		b = fmt.Appendf(b, textLine, line)
+	}
+	b = append(b, blankLine)
+	b = append(b, textDeltas...)
+	for _, d := range Deltas(rep, baseline) {
+		if d.Suite != unset {
+			continue
+		}
+		b = fmt.Appendf(b, textDeltaRow, d.Target, cmp.Or(d.Version, noCell), scoreCell(d.Score),
+			cmp.Or(d.PreviousVersion, noCell), scoreCell(d.PreviousScore), d.changeCell(), d.percentCell())
+	}
+	return b
+}
+
+// appendTextNoteCount says that the report carries notes, which only the Markdown report prints.
+func appendTextNoteCount(b []byte, count int) []byte {
+	if count == none {
+		return b
+	}
+	return fmt.Appendf(b, "\nNotes: %d, printed in the Markdown report.\n", count)
 }
 
 // expandTabs lays the tab-separated tables out in columns, fixing their final width.
@@ -109,21 +153,21 @@ func appendTextTargets(b []byte, runs []*results.Run) []byte {
 	b = append(b, textTargets...)
 	for _, run := range byScoreDesc(runs) {
 		overall, _ := Summarize(run)
-		b = fmt.Appendf(b, textRow, runLabel(run), targetScore(run, overall), overall.Must,
+		b = fmt.Appendf(b, textRow, heading(run), targetScore(run, overall), overall.Must,
 			overall.Should, overall.May, overall.Inconclusive, overall.Skipped, overall.Errors)
 	}
 	return b
 }
 
 func appendTextRun(b []byte, run *results.Run, base baselines) []byte {
-	b = fmt.Appendf(b, "%s\n", runLabel(run))
+	b = fmt.Appendf(b, textLine, runLabel(run))
 	// a target that was never tested reached no protocol, so it has none to name
 	if len(run.Protocols) > empty {
 		b = fmt.Appendf(b, "- Client protocols: %s\n", strings.Join(run.Protocols, ", "))
 	}
 	b = append(b, blankLine)
 	if note := runNote(run); note != unset {
-		return fmt.Appendf(b, "%s\n", note)
+		return fmt.Appendf(b, textLine, note)
 	}
 	overall, suites := Summarize(run)
 	b = append(b, textHeader...)

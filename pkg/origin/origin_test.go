@@ -85,18 +85,20 @@ const (
 	stepForbid = 5
 	stepShort  = 6
 
-	bodyHello  = "hello"
-	bodyTagged = "tagged body"
-	bodyAlways = "always"
-	bodyRanged = "0123456789abcdefghij"
-	bodyBare   = "bare body"
-	bodyExtras = "extras body"
-	bodySlow   = "slow body"
-	anyBody    = "*"
-	sizedBytes = 40
-	firstSeq   = 1
-	http1Major = 1
-	http2Major = 2
+	bodyHello    = "hello"
+	bodyTagged   = "tagged body"
+	bodyAlways   = "always"
+	bodyRanged   = "0123456789abcdefghij"
+	bodyBare     = "bare body"
+	bodyExtras   = "extras body"
+	bodySlow     = "slow body"
+	anyBody      = "*"
+	sizedBytes   = 40
+	firstSeq     = 1
+	http1Major   = 1
+	http3Major   = 3
+	schemeSecure = "https://"
+	http2Major   = 2
 
 	etagV1 = `"v1"`
 	etagA  = `"a"`
@@ -539,7 +541,15 @@ func serveInBackground(t *testing.T, srv *Server) (stop func() error) {
 
 func fetchInfo(t *testing.T, p proto.Proto, base string) (resp *http.Response, info protocol.Info) {
 	t.Helper()
-	hc, err := proto.NewClient(p, proto.ClientOptions{InsecureSkipVerify: true, Timeout: clientTimeout})
+	opts := proto.ClientOptions{Timeout: clientTimeout}
+	if addr, secure := strings.CutPrefix(base, schemeSecure); secure {
+		// the test origin's certificate is self-signed, so it is trusted by pinning it
+		var err error
+		if opts.Pinned, err = proto.Pin(t.Context(), addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hc, err := proto.NewClient(p, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +580,7 @@ func TestListenAndServe(t *testing.T) {
 	}{
 		{proto.H1, "http://" + srv.Addr(), http1Major},
 		{proto.H2C, "http://" + srv.Addr(), http2Major},
-		{proto.H2, "https://" + srv.TLSAddr(), http2Major},
+		{proto.H2, schemeSecure + srv.TLSAddr(), http2Major},
 	}
 	for _, c := range cases {
 		if resp, info := fetchInfo(t, c.p, c.url); resp.ProtoMajor != c.major || !slices.Equal(info.Listeners, srv.listeners()) {
@@ -579,6 +589,78 @@ func TestListenAndServe(t *testing.T) {
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("Serve: %v", err)
+	}
+}
+
+// http3Client returns a client that trusts the certificate the origin's TLS listener presents,
+// which is the one its QUIC listener presents too.
+func http3Client(t *testing.T, srv *Server) *http.Client {
+	t.Helper()
+	pinned, err := proto.Pin(t.Context(), srv.TLSAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := proto.NewClient(proto.H3, proto.ClientOptions{Timeout: clientTimeout, Pinned: pinned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proto.Release(hc) })
+	return hc
+}
+
+func TestServeHTTP3(t *testing.T) {
+	cert, key := writeCert(t)
+	srv := New(Options{TLSListen: anyLoopbackPort, H3Listen: anyLoopbackPort, TLSCert: cert, TLSKey: key})
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	stop := serveInBackground(t, srv)
+	base := schemeSecure + srv.H3Addr()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+protocol.TestPath(protocol.NewID(), noFile), http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http3Client(t, srv).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.ProtoMajor != http3Major || !slices.Contains(srv.listeners(), base+" (h3)") {
+		t.Errorf("proto %d, listeners %v", resp.ProtoMajor, srv.listeners())
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+}
+
+func TestHTTP3ListenerErrors(t *testing.T) {
+	cert, key := writeCert(t)
+	if err := New(Options{H3Listen: anyLoopbackPort, TLSCert: missingFile, TLSKey: missingFile}).Listen(); err == nil {
+		t.Error("an HTTP/3 listener with no certificate was bound")
+	}
+	srv := New(Options{Listen: anyLoopbackPort, TLSListen: anyLoopbackPort, H3Listen: badLoopbackPort, TLSCert: cert, TLSKey: key})
+	if err := srv.Listen(); err == nil || srv.Addr() != noAddr || srv.TLSAddr() != noAddr {
+		t.Error("a failed HTTP/3 listener must release the other listeners")
+	}
+	// a certificate that disappears between binding and serving stops the server with an error
+	gone := New(Options{H3Listen: anyLoopbackPort, TLSCert: cert, TLSKey: key})
+	if err := gone.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	gone.opts.TLSCert = missingFile
+	if err := gone.Serve(t.Context()); err == nil {
+		t.Error("serving HTTP/3 with a certificate that cannot be loaded reported no error")
+	}
+}
+
+func TestHTTP3ListenerAlone(t *testing.T) {
+	cert, key := writeCert(t)
+	only := New(Options{H3Listen: anyLoopbackPort, TLSCert: cert, TLSKey: key})
+	if err := only.Listen(); err != nil || only.H3Addr() == noAddr {
+		t.Fatalf("an origin with only an HTTP/3 listener: %v", err)
+	}
+	if err := only.Close(); err != nil || only.H3Addr() != noAddr {
+		t.Errorf("Close = %v, address %q", err, only.H3Addr())
 	}
 }
 
@@ -649,5 +731,25 @@ func TestServeErrors(t *testing.T) {
 	}
 	if err := srv.Serve(t.Context()); err == nil {
 		t.Error("Serve on a closed listener succeeded")
+	}
+}
+
+func TestTestPathsArriveAsSent(t *testing.T) {
+	const lastEntry = 1
+	base, id := scriptedServer(t)
+	// a mux would redirect every one of these to a path it considers clean
+	for _, rel := range []string{"/a//b", "/a/./b", "/a/../b", "/a%2Fb", "/a/", "//"} {
+		resp, _ := doStep(t, http.MethodGet, base+protocol.TestPath(id, noName)+rel, stepBare)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d, want the scripted response", rel, resp.StatusCode)
+		}
+	}
+	log := getLog(t, base, id)
+	if got, want := log[len(log)-lastEntry].Target, protocol.TestPath(id, noName)+"//"; got != want {
+		t.Errorf("logged target = %q, want %q", got, want)
+	}
+	// a test ID nothing was scripted for is still not found, whatever follows it
+	if resp, _ := do(t, http.MethodGet, base+protocol.TestPrefix+"unknown//x", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unscripted test: status %d", resp.StatusCode)
 	}
 }

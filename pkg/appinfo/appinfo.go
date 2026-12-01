@@ -17,7 +17,10 @@
 // Package appinfo holds the application name and build-time version information.
 package appinfo
 
-import "cmp"
+import (
+	"cmp"
+	"runtime"
+)
 
 // Name is the application name.
 const Name = "mecone"
@@ -29,7 +32,19 @@ var (
 	BuildTime string
 	// GitCommitID is the git commit the binary was built from.
 	GitCommitID string
+	// ModuleGo is the Go version the module declares, when the build recorded it.
+	ModuleGo string
 )
+
+// Toolchain is the Go release the binary was compiled with.
+func Toolchain() string {
+	return runtime.Version()
+}
+
+// SetModuleGo records the module's Go version; an empty argument leaves the current value in place.
+func SetModuleGo(v string) {
+	ModuleGo = cmp.Or(v, ModuleGo)
+}
 
 // Set records build-time values; empty arguments leave the current values in place.
 func Set(version, buildTime, commitID string) {

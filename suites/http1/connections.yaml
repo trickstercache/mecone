@@ -1,0 +1,71 @@
+group: connections
+title: Connection management
+description: When a proxy closes a connection, and what order it answers in while it keeps one open.
+refs: [RFC9112#9]
+protocols: [h1]
+tests:
+  - id: connections-close-option-closes-the-connection
+    title: After a request that says close, the proxy closes the connection
+    level: must
+    refs: [RFC9112#9.6]
+    responses:
+      last:
+        headers: ["Cache-Control: no-store"]
+        body: the last response on this connection
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nConnection: close\r\n\r\n"
+        expect:
+          status: 200
+          body: the last response on this connection
+          connection_close: true
+
+  - id: connections-pipelined-requests-are-answered-in-order
+    title: Requests sent back to back on one connection are answered in the order they were sent
+    level: must
+    refs: [RFC9112#9.3.2]
+    responses:
+      slow:
+        headers: ["Cache-Control: no-store"]
+        body: asked for first, ready last
+        delay: 500ms
+      quick:
+        headers: ["Cache-Control: no-store"]
+        body: asked for second, ready first
+    steps:
+      # the second request names the next step, so the origin answers it with that step's response
+      - raw:
+          - "GET ${test_path}/first HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: 1\r\n\r\n"
+          - "GET ${test_path}/second HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: 2\r\nConnection: close\r\n\r\n"
+        respond_with: slow
+        expect:
+          replies:
+            - {status: 200, body: "asked for first, ready last"}
+            - {status: 200, body: "asked for second, ready first"}
+      - respond_with: quick
+        expect: {status: 200}
+
+  - id: connections-expect-continue-is-answered-while-the-client-waits
+    title: A client that waits to be told to continue is told, or its request is forwarded
+    level: must
+    refs: [RFC9110#10.1.1]
+    steps:
+      # the content follows a second after the header section, as it would from a client that
+      # gives up waiting; the 100 has to have come by then, from the proxy or through it
+      - raw: "POST ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n${pause:1s}hello"
+        expect:
+          status: 200
+          interim: [100]
+          forwarded_body: hello
+
+  - id: connections-upgrade-is-tunneled
+    title: A connection the origin agrees to upgrade becomes a tunnel
+    level: info
+    refs: [RFC9110#7.8]
+    responses:
+      switched:
+        raw: "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: mecone-test\r\n\r\n"
+    steps:
+      - raw: "GET ${test_path} HTTP/1.1\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nConnection: Upgrade\r\nUpgrade: mecone-test\r\n\r\n"
+        expect:
+          status: 101
+          headers: ["Upgrade: mecone-test"]

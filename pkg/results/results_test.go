@@ -38,6 +38,14 @@ const (
 	statusOK   = 200
 	testRef    = testdef.Ref("RFC9111#4")
 
+	reportTitle   = "A report"
+	baselineLabel = "last time"
+	targetLabel   = "Nginx"
+	corpusDigest  = "0123456789ab"
+	imageDigest   = "sha256:abc"
+	goVersion     = "go1.26.8"
+	notedTest     = "a"
+
 	first       = 0
 	wantRuns    = 1
 	wantResults = 1
@@ -165,5 +173,51 @@ func TestReadWriteErrors(t *testing.T) {
 	}
 	if err := newTestReport().WriteFile(filepath.Join(t.TempDir(), "no", "such", "dir.json")); err == nil {
 		t.Error("WriteFile wrote into a missing directory")
+	}
+}
+
+func TestRoundTripYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "results.yaml")
+	want := newTestReport()
+	want.Title, want.Corpus, want.Build = reportTitle, &Corpus{Tests: wantResults, Digest: corpusDigest}, &Build{Go: goVersion}
+	want.Baseline, want.Notes = &Baseline{Label: baselineLabel, Compares: CompareTests}, []Note{{Tests: []string{notedTest}, Text: message}}
+	want.Runs[first].Label, want.Runs[first].Digest = targetLabel, imageDigest
+	if err := want.WriteYAMLFile(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Corpus == nil || got.Build == nil || got.Baseline == nil || len(got.Notes) != wantResults || len(got.Runs) != wantRuns {
+		t.Fatalf("report = %+v", got)
+	}
+	facts := map[string]bool{
+		"title":             got.Title == reportTitle,
+		"corpus digest":     got.Corpus.Digest == corpusDigest,
+		"toolchain":         got.Build.Go == goVersion,
+		"what is compared":  got.Baseline.Compares == CompareTests,
+		"note text":         got.Notes[first].Text == message,
+		"target label":      got.Runs[first].Label == targetLabel,
+		"target image":      got.Runs[first].Digest == imageDigest,
+		"baseline's label":  got.Baseline.Label == baselineLabel,
+		"corpus test count": got.Corpus.Tests == wantResults,
+	}
+	for what, ok := range facts {
+		if !ok {
+			t.Errorf("%s did not survive the round trip", what)
+		}
+	}
+	checkRun(t, got.Runs[first])
+}
+
+func TestReadYAMLErrors(t *testing.T) {
+	if _, err := ReadYAML(strings.NewReader("runs: {not: a list}")); err == nil {
+		t.Error("ReadYAML accepted a report whose runs are not a list")
+	}
+	for path, want := range map[string]bool{"a.yaml": true, "b.YML": true, "c.json": false, "d": false} {
+		if got := IsYAMLPath(path); got != want {
+			t.Errorf("IsYAMLPath(%q) = %v, want %v", path, got, want)
+		}
 	}
 }

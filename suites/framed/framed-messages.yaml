@@ -1,0 +1,318 @@
+group: framed-messages
+title: Malformed requests in HTTP/2 and HTTP/3
+description: >-
+  Requests whose fields no HTTP/2 or HTTP/3 sender may produce. A proxy has to treat each as
+  malformed and must not forward it: several are how a request is smuggled past a proxy that
+  translates these protocols into HTTP/1.1. The two protocols share these rules, so each test
+  runs over both.
+refs: [RFC9113#8.1.1, RFC9114#4.1.2]
+protocols: [h2c, h2, h3]
+tests:
+  - id: framed-messages-request-is-answered
+    title: A well-formed request written frame by frame is answered
+    level: must
+    refs: [RFC9113#8.1, RFC9113#8.3.1, RFC9114#4.1]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: answered frame by frame
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          body: answered frame by frame
+          forwarded: true
+
+  - id: framed-messages-request-content-is-forwarded
+    title: Content sent in DATA frames reaches the origin whole
+    level: must
+    refs: [RFC9113#8.1, RFC9114#4.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: POST, fields: ["content-length: 11"]}
+          - {type: data, stream: 1, data: "hello "}
+          - {type: data, stream: 1, data: "world", end_stream: true}
+        expect:
+          status: 200
+          forwarded_body: hello world
+
+  - id: framed-messages-request-trailers-are-accepted
+    title: A request that ends with a trailer section is accepted, and its content forwarded
+    level: must
+    refs: [RFC9113#8.1, RFC9114#4.1]
+    requires: [framed-messages-request-content-is-forwarded]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: POST}
+          - {type: data, stream: 1, data: "hello world"}
+          - {type: headers, stream: 1, end_stream: true, fields: ["mecone-checksum: abc123"]}
+        expect:
+          status: 200
+          forwarded_body: hello world
+
+  - id: framed-messages-te-trailers-is-accepted
+    title: A request with te set to trailers, the one value allowed, is answered
+    level: must
+    refs: [RFC9113#8.2.2, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["te: trailers"]}
+        expect:
+          status: 200
+          forwarded: true
+
+  - id: framed-messages-authority-becomes-host
+    title: A request with no host field reaches the origin with a Host
+    level: must
+    refs: [RFC9113#8.3.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true}
+        expect:
+          status: 200
+          forwarded_headers: ["Host: ~."]
+
+  - id: framed-messages-uppercase-field-name-is-rejected
+    title: A request with an uppercase letter in a field name is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.1, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["X-Mecone-Upper: 1"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-connection-field-is-rejected
+    title: A request carrying connection, a field that belongs to an HTTP/1.1 connection, is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.2, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["connection: keep-alive"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-transfer-encoding-field-is-rejected
+    title: A request carrying transfer-encoding, a field that belongs to an HTTP/1.1 connection, is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.2, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["transfer-encoding: chunked"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-keep-alive-field-is-rejected
+    title: A request carrying keep-alive, a field that belongs to an HTTP/1.1 connection, is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.2, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["keep-alive: timeout=5"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-proxy-connection-field-is-rejected
+    title: A request carrying proxy-connection, a field that belongs to an HTTP/1.1 connection, is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.2, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["proxy-connection: keep-alive"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-upgrade-field-is-rejected
+    title: A request carrying upgrade, a field that belongs to an HTTP/1.1 connection, is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.2, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["upgrade: h2c"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-te-other-than-trailers-is-rejected
+    title: A request with te set to anything but trailers is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.2, RFC9113#8.1.1, RFC9114#4.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["te: gzip"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-missing-method-is-rejected
+    title: A request with no :method is treated as malformed
+    level: must
+    refs: [RFC9113#8.3.1, RFC9113#8.1.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, end_stream: true, fields: [":scheme: ${scheme}", ":path: ${test_path}", ":authority: ${host}", "mecone-step: ${step}"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-missing-path-is-rejected
+    title: A request with no :path is treated as malformed
+    level: must
+    refs: [RFC9113#8.3.1, RFC9113#8.1.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, end_stream: true, fields: [":method: GET", ":scheme: ${scheme}", ":authority: ${host}", "mecone-step: ${step}"]}
+        expect:
+          h2: {rejected: true}
+
+  - id: framed-messages-missing-scheme-is-rejected
+    title: A request with no :scheme is treated as malformed
+    level: must
+    refs: [RFC9113#8.3.1, RFC9113#8.1.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, end_stream: true, fields: [":method: GET", ":path: ${test_path}", ":authority: ${host}", "mecone-step: ${step}"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-empty-path-is-rejected
+    title: A request whose :path is empty is treated as malformed
+    level: must
+    refs: [RFC9113#8.3.1, RFC9113#8.1.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, end_stream: true, fields: [":method: GET", ":scheme: ${scheme}", ":path:", ":authority: ${host}", "mecone-step: ${step}"]}
+        expect:
+          h2: {rejected: true}
+
+  - id: framed-messages-repeated-pseudo-header-is-rejected
+    title: A request with two :path fields is treated as malformed
+    level: must
+    refs: [RFC9113#8.3.1, RFC9113#8.1.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: [":path: ${test_path}/other"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-unknown-pseudo-header-is-rejected
+    title: A request with a pseudo-header field HTTP/2 does not define is treated as malformed
+    level: must
+    refs: [RFC9113#8.3, RFC9113#8.1.1, RFC9114#4.3]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: [":mecone: 1"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-response-pseudo-header-is-rejected
+    title: A request carrying :status, which belongs to responses, is treated as malformed
+    level: must
+    refs: [RFC9113#8.3, RFC9113#8.1.1, RFC9114#4.3]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: [":status: 200"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-late-pseudo-header-is-rejected
+    title: A request with a pseudo-header field after a regular field is treated as malformed
+    level: must
+    refs: [RFC9113#8.3, RFC9113#8.1.1, RFC9114#4.3]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, end_stream: true, fields: [":method: GET", ":scheme: ${scheme}", "mecone-step: ${step}", ":path: ${test_path}", ":authority: ${host}"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-cr-in-field-value-is-rejected
+    title: A request with a carriage return in a field value is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.1, RFC9113#8.1.1, RFC9114#10.3]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["x-mecone-split: a\rb"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-lf-in-field-value-is-rejected
+    title: A request with a line feed in a field value is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.1, RFC9113#8.1.1, RFC9114#10.3]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      # forwarded as HTTP/1.1 without being checked, this value becomes a second field line
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["x-mecone-split: a\nx-smuggled: 1"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-nul-in-field-value-is-rejected
+    title: A request with a NUL in a field value is treated as malformed
+    level: must
+    refs: [RFC9113#8.2.1, RFC9113#8.1.1, RFC9114#10.3]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["x-mecone-nul: a\0b"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}
+
+  - id: framed-messages-content-length-mismatch-is-rejected
+    title: A request whose content-length disagrees with its DATA frames is treated as malformed
+    level: must
+    refs: [RFC9113#8.1.1, RFC9114#4.1.2]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      # a proxy that forwards as it reads may have started before it could know; what it
+      # may not do is answer as if the request were sound
+      - frames:
+          - {type: headers, stream: 1, request: POST, fields: ["content-length: 10"]}
+          - {type: data, stream: 1, data: "hello", end_stream: true}
+        expect:
+          h2: {rejected: true}
+
+  - id: framed-messages-host-that-contradicts-authority-is-rejected
+    title: A request whose host field names another host than its :authority is treated as malformed
+    level: should
+    refs: [RFC9113#8.3.1, RFC9114#4.3.1]
+    requires: [framed-messages-request-is-answered]
+    steps:
+      - frames:
+          - {type: headers, stream: 1, request: GET, end_stream: true, fields: ["host: other.mecone.test"]}
+        expect:
+          forwarded: false
+          h2: {rejected: true}

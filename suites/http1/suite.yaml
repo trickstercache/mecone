@@ -1,0 +1,6 @@
+id: http1
+title: HTTP/1.x Messages and Connections
+description: >-
+  How a proxy reads HTTP/1.x requests that are malformed, ambiguous or written for HTTP/1.0, what
+  it does with the connection afterwards, and whether what it writes back is itself well formed,
+  per RFC 9112 and RFC 1945. Each request here is written to the proxy byte for byte.

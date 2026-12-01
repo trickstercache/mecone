@@ -28,15 +28,14 @@ import (
 const (
 	maxScriptBytes = 4 << 20
 	idParam        = "id"
+	idPattern      = "{" + idParam + "}"
 )
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET "+protocol.InfoPath, s.handleInfo)
-	s.mux.HandleFunc("PUT "+protocol.ScriptsPath+"{id}", s.handlePutScript)
-	s.mux.HandleFunc("DELETE "+protocol.ScriptsPath+"{id}", s.handleDeleteScript)
-	s.mux.HandleFunc("GET "+protocol.LogsPath+"{id}", s.handleLog)
-	s.mux.HandleFunc(protocol.TestPrefix+"{id}", s.serveTest)
-	s.mux.HandleFunc(protocol.TestPrefix+"{id}/{path...}", s.serveTest)
+	s.mux.HandleFunc("PUT "+protocol.ScriptsPath+idPattern, s.handlePutScript)
+	s.mux.HandleFunc("DELETE "+protocol.ScriptsPath+idPattern, s.handleDeleteScript)
+	s.mux.HandleFunc("GET "+protocol.LogsPath+idPattern, s.handleLog)
 }
 
 func (s *Server) handleInfo(w http.ResponseWriter, _ *http.Request) {

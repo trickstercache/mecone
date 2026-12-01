@@ -35,6 +35,10 @@ const none = 0
 
 // load reads the -config file, if any, and fills in every setting the command line left alone.
 func (c *clientFlags) load(flags *flag.FlagSet) (*config.Config, error) {
+	set := setFlags(flags)
+	if err := c.adoptReportFile(set); err != nil {
+		return nil, err
+	}
 	if c.config == unset {
 		return nil, nil
 	}
@@ -42,7 +46,7 @@ func (c *clientFlags) load(flags *flag.FlagSet) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.apply(cfg, setFlags(flags))
+	c.apply(cfg, set)
 	return cfg, nil
 }
 
@@ -132,13 +136,32 @@ func execCatalog(ctx context.Context, cf *clientFlags, cfg *config.Config, e *en
 	if err := checkFormat(cf.format); err != nil {
 		return err
 	}
-	tests, err := cf.selectTests()
+	rep, err := testCatalog(ctx, cf, cfg, e)
 	if err != nil {
 		return err
 	}
+	// a blank line separates the progress lines on stderr from the results, on a shared terminal
+	if err := write(e.stdout, []byte{'\n'}); err != nil {
+		return err
+	}
+	if err := cf.output(e.stdout, rep); err != nil {
+		return err
+	}
+	return catalogError(rep.Runs)
+}
+
+// testCatalog runs the selected tests against every target and records how the report was made.
+func testCatalog(ctx context.Context, cf *clientFlags, cfg *config.Config, e *env) (*results.Report, error) {
+	tests, err := cf.selectTests()
+	if err != nil {
+		return nil, err
+	}
 	protos, err := proto.ParseList(cf.protos)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if err := cf.checkScope(tests, cfg); err != nil {
+		return nil, err
 	}
 	progress := &progressWriter{w: e.stderr}
 	rep, err := orchestrate.Run(ctx, orchestrate.Options{
@@ -151,16 +174,9 @@ func execCatalog(ctx context.Context, cf *clientFlags, cfg *config.Config, e *en
 		Progress:    progress.report,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// a blank line separates the progress lines on stderr from the results, on a shared terminal
-	if err := write(e.stdout, []byte{'\n'}); err != nil {
-		return err
-	}
-	if err := cf.output(e.stdout, rep); err != nil {
-		return err
-	}
-	return catalogError(rep.Runs)
+	return rep, cf.describe(rep, tests)
 }
 
 // catalogError reports targets that never ran, so a lifecycle failure is not mistaken for a pass.

@@ -17,6 +17,9 @@
 package protocol
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
@@ -30,6 +33,9 @@ const (
 	explicitBody  = "abc"
 	generatedBody = "0123456789abcdefghijklmnopqrstuvwxyz01"
 	pathID        = "x"
+	sentBodySize  = 4096
+	stepThree     = 3
+	shortStall    = 250 * time.Millisecond
 )
 
 var testNow = time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)
@@ -150,6 +156,89 @@ func TestTestPath(t *testing.T) {
 	for _, c := range cases {
 		if got := TestPath(pathID, c.file); got != c.want {
 			t.Errorf("TestPath(%q, %q) = %q, want %q", pathID, c.file, got, c.want)
+		}
+	}
+}
+
+func TestExpandIn(t *testing.T) {
+	scope := Scope{Now: testNow, TestPath: "/t/abc", Host: "proxy.test:8080", Step: stepThree}
+	cases := map[string]string{
+		"${now|rfc850}":                     "Friday, 11-Sep-26 12:00:00 GMT",
+		"${now+1h|asctime}":                 "Fri Sep 11 13:00:00 2026",
+		"${now-24h}":                        "Thu, 10 Sep 2026 12:00:00 GMT",
+		"x${repeat:3:ab}y":                  "xabababy",
+		"${test_path}/member?x=1":           "/t/abc/member?x=1",
+		"Location: ${test_path}":            "Location: /t/abc",
+		"Host: ${host}":                     "Host: proxy.test:8080",
+		"Mecone-Step: ${step}":              "Mecone-Step: 3",
+		"Content-Length: ${content_length}": "Content-Length: ${content_length}",
+		"${repeat:2:a}${repeat:1:b":         "${repeat:2:a}${repeat:1:b",
+	}
+	for in, want := range cases {
+		if got := ExpandIn(in, scope); got != want {
+			t.Errorf("ExpandIn(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// the single-digit day of the asctime format is padded with a space, not a zero
+	firstOfMonth, err := time.Parse(time.DateOnly, "2026-09-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := Scope{Now: firstOfMonth}
+	if got := ExpandIn("${now|asctime}", early); got != "Tue Sep  1 00:00:00 2026" {
+		t.Errorf("asctime = %q", got)
+	}
+}
+
+func TestCheckNewTemplates(t *testing.T) {
+	for _, ok := range []string{"${now|rfc850}", "${now+1h|asctime}", "${repeat:4096:x}", "${test_path}/x"} {
+		if err := CheckTemplates(ok); err != nil {
+			t.Errorf("CheckTemplates(%q) = %v", ok, err)
+		}
+	}
+	bad := []string{
+		"${now|iso8601}", "${repeat:x:a}", "${repeat:3}", "${repeat:3:}", "${repeat:0:a}", "${repeat:-1:a}",
+		"${repeat:2000000:a}", "${then|rfc850}",
+	}
+	for _, v := range bad {
+		if err := CheckTemplates(v); err == nil {
+			t.Errorf("CheckTemplates(%q) accepted a malformed template", v)
+		}
+	}
+}
+
+func TestSentBody(t *testing.T) {
+	plain := Response{Body: "sent as it is"}
+	if got := SentBody(plain); string(got) != plain.Body {
+		t.Errorf("unencoded body = %q", got)
+	}
+	coded := Response{BodySize: sentBodySize, Encoding: EncodingGzip}
+	zr, err := gzip.NewReader(bytes.NewReader(SentBody(coded)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := io.ReadAll(zr)
+	if err != nil || !bytes.Equal(decoded, ResponseBody(coded)) {
+		t.Errorf("decoded %d bytes, %v", len(decoded), err)
+	}
+	// the same content has to encode to the same bytes every time, or no client could expect them
+	if !bytes.Equal(SentBody(coded), SentBody(coded)) {
+		t.Error("encoding the same body twice gave different bytes")
+	}
+}
+
+func TestSplitRaw(t *testing.T) {
+	parts, err := SplitRaw("head${pause:250ms}middle ${now}${pause:1s}tail")
+	want := []RawPart{{Text: "head", Pause: shortStall}, {Text: "middle ${now}", Pause: time.Second}, {Text: "tail"}}
+	if err != nil || !reflect.DeepEqual(parts, want) {
+		t.Errorf("SplitRaw = %+v, %v", parts, err)
+	}
+	if whole, err := SplitRaw(plainText); err != nil || !reflect.DeepEqual(whole, []RawPart{{Text: plainText}}) {
+		t.Errorf("a raw response with no pause split as %+v, %v", whole, err)
+	}
+	for _, bad := range []string{"a${pause:soon}b", "a${pause:1s", "a${pause:0s}b", "a${pause:-1s}b", "a${pause:1h}b"} {
+		if _, err := SplitRaw(bad); err == nil {
+			t.Errorf("SplitRaw(%q) accepted a malformed pause", bad)
 		}
 	}
 }

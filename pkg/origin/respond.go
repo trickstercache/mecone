@@ -19,9 +19,9 @@ package origin
 import (
 	"bytes"
 	"context"
-	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,8 +53,8 @@ type recorder struct {
 	body   *bytes.Buffer
 }
 
-func (s *Server) serveTest(w http.ResponseWriter, r *http.Request) {
-	e := s.store.get(r.PathValue(idParam))
+func (s *Server) serveTest(w http.ResponseWriter, r *http.Request, id string) {
+	e := s.store.get(id)
 	if e == nil {
 		controlError(w, http.StatusNotFound, "no script for this test id")
 		return
@@ -63,11 +63,11 @@ func (s *Server) serveTest(w http.ResponseWriter, r *http.Request) {
 	step, _ := strconv.Atoi(r.Header.Get(protocol.HeaderStep))
 	name, resp := e.script.ResponseFor(step)
 	le := newLogEntry(r, e.nextSeq(), step, name, now)
-	if resp.Disconnect {
-		e.record(le)
-		panic(http.ErrAbortHandler)
+	scope := protocol.Scope{Now: now, TestPath: protocol.TestPrefix + id}
+	if unscripted(r.Context(), w, e, le, resp, scope) {
+		return
 	}
-	out := build(r, resp, now)
+	out := build(r, resp, scope)
 	out.stamp(name, le.Seq, now)
 	le.Status, le.ResponseHeader = out.status, out.header.Clone()
 	// the entry is logged before any bytes are written, so it is visible once the client has the response
@@ -76,23 +76,58 @@ func (s *Server) serveTest(w http.ResponseWriter, r *http.Request) {
 	if resp.DelayMS > noDelay && !sleep(r.Context(), time.Duration(resp.DelayMS)*time.Millisecond) {
 		return
 	}
-	writeInterim(w, resp.Interim, now)
-	writeFinal(w, out, resp.Trailers, now)
+	writeInterim(w, resp.Interim, scope)
+	writeFinal(r.Context(), w, out, resp, scope)
+}
+
+// unscripted handles the two responses that are not built as HTTP messages at all: dropping the
+// connection, and writing bytes the test supplied verbatim. It reports whether it did either.
+func unscripted(ctx context.Context, w http.ResponseWriter, e *entry, le protocol.LogEntry, resp protocol.Response, scope protocol.Scope) bool {
+	switch {
+	case resp.Disconnect:
+		e.record(le)
+		panic(http.ErrAbortHandler)
+	case resp.Raw != noValue:
+		e.record(le)
+		writeRaw(ctx, w, resp.Raw, scope)
+		return true
+	default:
+		return false
+	}
 }
 
 func newLogEntry(r *http.Request, seq, step int, name string, now time.Time) protocol.LogEntry {
+	// the content is read before anything else is recorded, which is also what makes the server
+	// answer an Expect: 100-continue, and what fills in the request's trailers
+	body := readContent(r)
 	le := protocol.LogEntry{
-		Seq:      seq,
-		Step:     step,
-		Response: name,
-		Received: now.UTC(),
-		Method:   r.Method,
-		Target:   r.RequestURI,
-		Proto:    string(proto.FromRequest(r)),
-		Header:   r.Header.Clone(),
+		Seq:              seq,
+		Step:             step,
+		Response:         name,
+		Received:         now.UTC(),
+		Method:           r.Method,
+		Target:           r.RequestURI,
+		Proto:            string(proto.FromRequest(r)),
+		Header:           fieldsAsSent(r),
+		Version:          r.Proto,
+		Remote:           r.RemoteAddr,
+		ContentLength:    r.ContentLength,
+		TransferEncoding: slices.Clone(r.TransferEncoding),
+		Trailer:          r.Trailer.Clone(),
 	}
-	le.Header.Set("Host", r.Host)
+	describeContent(&le, body)
 	return le
+}
+
+// fieldsAsSent puts back the fields the server takes out of a request's header once it has acted
+// on them, so that the record holds what the proxy sent.
+func fieldsAsSent(r *http.Request) http.Header {
+	h := r.Header.Clone()
+	h.Set(headerHost, r.Host)
+	if len(r.TransferEncoding) > nothingSent {
+		h.Set(headerTransferCoding, strings.Join(r.TransferEncoding, valueSeparator))
+	}
+	return h
 }
 
 func (rec *recorder) Header() http.Header {
@@ -120,16 +155,16 @@ func (rec *recorder) stamp(name string, seq int, now time.Time) {
 	rec.header.Set(protocol.HeaderOriginTime, strconv.FormatInt(now.UnixMilli(), decimal))
 }
 
-func build(r *http.Request, resp protocol.Response, now time.Time) *recorder {
+func build(r *http.Request, resp protocol.Response, scope protocol.Scope) *recorder {
 	rec := &recorder{header: make(http.Header), body: new(bytes.Buffer)}
 	for _, line := range resp.Headers {
 		name, value, _ := protocol.SplitLine(line)
-		rec.header.Add(name, protocol.Expand(value, now))
+		rec.header.Add(name, protocol.ExpandIn(value, scope))
 	}
 	if rec.header.Get(headerContentType) == noValue {
 		rec.header.Set(headerContentType, defaultContentType)
 	}
-	body := protocol.ResponseBody(resp)
+	body := encode(resp, rec.header)
 	status := resp.Status
 	if status == unsetStatus {
 		status = http.StatusOK
@@ -204,33 +239,31 @@ func nextETag(list string) (tag, rest string, ok bool) {
 	return s[:len(s)-len(rest)], rest, ok
 }
 
-func writeInterim(w http.ResponseWriter, interim []protocol.Interim, now time.Time) {
+func writeInterim(w http.ResponseWriter, interim []protocol.Interim, scope protocol.Scope) {
 	h := w.Header()
 	for _, in := range interim {
 		for _, line := range in.Headers {
 			name, value, _ := protocol.SplitLine(line)
-			h.Add(name, protocol.Expand(value, now))
+			h.Add(name, protocol.ExpandIn(value, scope))
 		}
 		w.WriteHeader(in.Status)
 		clear(h)
 	}
 }
 
-func writeFinal(w http.ResponseWriter, out *recorder, trailers []string, now time.Time) {
+func writeFinal(ctx context.Context, w http.ResponseWriter, out *recorder, resp protocol.Response, scope protocol.Scope) {
 	h := w.Header()
 	maps.Copy(h, out.header)
-	for _, line := range trailers {
+	for _, line := range resp.Trailers {
 		name, _, _ := protocol.SplitLine(line)
 		h.Add("Trailer", name)
 	}
+	frame(h, out, resp)
 	w.WriteHeader(out.status)
-	// WriteTo skips empty bodies; a body the status forbids is dropped, but its trailers still go out
-	if _, err := out.body.WriteTo(w); err != nil && !errors.Is(err, http.ErrBodyNotAllowed) {
-		return
-	}
-	for _, line := range trailers {
+	writeContent(ctx, w, out.body.Bytes(), resp)
+	for _, line := range resp.Trailers {
 		name, value, _ := protocol.SplitLine(line)
-		h.Add(name, protocol.Expand(value, now))
+		h.Add(name, protocol.ExpandIn(value, scope))
 	}
 }
 

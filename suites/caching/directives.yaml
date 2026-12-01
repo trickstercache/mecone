@@ -49,3 +49,21 @@ tests:
         expect:
           status: 504
           forwarded: false
+
+  - id: directives-only-if-cached-serves-stored
+    title: only-if-cached is answered from storage when a fresh response is there
+    level: may
+    refs: [RFC9111#5.2.1.7]
+    requires: [storage-reuse-fresh]
+    responses:
+      fresh:
+        headers: ["Cache-Control: max-age=3600"]
+        body: already stored
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers: ["Cache-Control: only-if-cached"]
+        expect:
+          status: 200
+          body: already stored
+          forwarded: false

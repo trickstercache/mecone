@@ -96,3 +96,152 @@ tests:
       - expect:
           forwarded: true
           headers: ['Cache-Status: ~(?i);[ \t]*stored(?:[ \t]*=[ \t]*\?1)?[ \t]*(?:[;,]|$)']
+
+  - id: cache-status-preserves-upstream-members
+    title: A Cache-Status member already on the response is kept, ahead of any the proxy adds
+    level: should
+    refs: [RFC9211#2]
+    responses:
+      reported:
+        headers:
+          - "Cache-Control: no-store"
+          - "Cache-Status: OriginCache; hit"
+        body: already reported on once
+    steps:
+      - expect:
+          status: 200
+          headers: ['Cache-Status: ~^OriginCache[ \t]*;[ \t]*hit']
+
+  - id: cache-status-absent-on-generated-responses
+    title: A response the proxy generates by itself, from no stored response, carries no Cache-Status
+    level: should
+    refs: [RFC9211#2]
+    steps:
+      # Max-Forwards 0 asks the proxy to answer this itself; one that forwards it anyway is the
+      # business of another test, and may report on what it forwarded
+      - method: OPTIONS
+        headers: ["Max-Forwards: 0"]
+        expect:
+          any_of:
+            - {forwarded: true}
+            - forwarded: false
+              headers_absent: [Cache-Status]
+
+  - id: cache-status-reports-uri-miss
+    title: A request for something not stored is reported as a uri-miss
+    level: may
+    refs: [RFC9211#2.2]
+    requires: [cache-status-reports-a-forward-reason]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: not stored yet
+    steps:
+      - expect:
+          forwarded: true
+          headers: ['Cache-Status: ~(?i);[ \t]*fwd[ \t]*=[ \t]*uri-miss']
+
+  - id: cache-status-reports-stale
+    title: A request forwarded because the stored response was stale is reported as stale
+    level: may
+    refs: [RFC9211#2.2]
+    requires: [cache-status-reports-a-forward-reason]
+    responses:
+      short-lived:
+        headers:
+          - "Cache-Control: max-age=1"
+          - "Date: ${now}"
+        body: stale before long
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - wait: 2s
+      - expect:
+          forwarded: true
+          headers: ['Cache-Status: ~(?i);[ \t]*fwd[ \t]*=[ \t]*stale']
+
+  - id: cache-status-reports-vary-miss
+    title: A request that matched a stored URI but not its variant is reported as a vary-miss
+    level: may
+    refs: [RFC9211#2.2]
+    requires: [cache-status-reports-a-forward-reason]
+    responses:
+      varied:
+        headers:
+          - "Cache-Control: max-age=3600"
+          - "Vary: X-Mecone-Select"
+        body: one variant of several
+    steps:
+      - arrange: true
+        headers: ["X-Mecone-Select: alpha"]
+        expect: {forwarded: true}
+      - headers: ["X-Mecone-Select: beta"]
+        expect:
+          forwarded: true
+          headers: ['Cache-Status: ~(?i);[ \t]*fwd[ \t]*=[ \t]*vary-miss']
+
+  - id: cache-status-reports-request-directive
+    title: A request forwarded because of its own cache directives is reported as request
+    level: may
+    refs: [RFC9211#2.2]
+    requires: [cache-status-reports-a-forward-reason]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: fresh but not wanted from storage
+    steps:
+      - arrange: true
+        expect: {forwarded: true}
+      - headers: ["Cache-Control: no-cache"]
+        expect:
+          forwarded: true
+          headers: ['Cache-Status: ~(?i);[ \t]*fwd[ \t]*=[ \t]*request']
+
+  - id: cache-status-reports-method
+    title: A request forwarded because of its method is reported as method
+    level: may
+    refs: [RFC9211#2.2]
+    requires: [cache-status-reports-a-forward-reason]
+    steps:
+      - method: POST
+        body: payload
+        expect:
+          forwarded: true
+          headers: ['Cache-Status: ~(?i);[ \t]*fwd[ \t]*=[ \t]*method']
+
+  - id: cache-status-reports-key
+    title: A cache can report the key it used for the response
+    level: may
+    refs: [RFC9211#2.7]
+    requires: [cache-status-is-present]
+    responses:
+      cacheable:
+        headers: ["Cache-Control: max-age=3600"]
+        body: stored under some key
+    steps:
+      - expect:
+          status: 200
+          headers: ['Cache-Status: ~(?i);[ \t]*key[ \t]*=']
+
+  - id: cache-status-reports-collapsed
+    title: A cache can report that a request was answered by joining another request's fetch
+    level: may
+    refs: [RFC9211#2.6]
+    requires: [cache-status-reports-a-forward-reason]
+    responses:
+      slow:
+        headers: ["Cache-Control: max-age=3600"]
+        body: one fetch for all of them
+        delay: 1s
+    steps:
+      - parallel: true
+        expect: {status: 200, body: one fetch for all of them}
+      - parallel: true
+        expect: {status: 200, body: one fetch for all of them}
+      - parallel: true
+        expect: {status: 200, body: one fetch for all of them}
+    # whichever request the cache forwarded is not collapsed; one that waited for it is
+    any_step:
+      - steps: [1, 2, 3]
+        expect:
+          headers: ['Cache-Status: ~(?i);[ \t]*collapsed[ \t]*(=[ \t]*\?1[ \t]*)?(;|,|$)']

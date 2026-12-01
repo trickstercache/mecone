@@ -1,0 +1,68 @@
+group: proxy-status
+title: The Proxy-Status response header field
+description: Whether an intermediary reports what it did and what went wrong, and whether what it reports is well formed.
+refs: [RFC9209#2]
+tests:
+  - id: proxy-status-is-present-on-errors
+    title: A response the proxy generates because the origin failed carries Proxy-Status
+    level: may
+    refs: [RFC9209#2]
+    responses:
+      dropped:
+        disconnect: true
+    steps:
+      - expect:
+          headers: [Proxy-Status]
+
+  - id: proxy-status-identifies-the-proxy
+    title: The first Proxy-Status member starts with a string or token identifying the intermediary
+    level: must
+    refs: [RFC9209#2]
+    requires: [proxy-status-is-present-on-errors]
+    responses:
+      dropped:
+        disconnect: true
+    steps:
+      - expect:
+          headers: ["Proxy-Status: ~^[ \\t]*(?:\"(?:[^\"\\\\]|\\\\[\"\\\\])*\"|[A-Za-z*][A-Za-z0-9!#$%&'*+.^_`|~:/-]*)[ \\t]*(?:[;,]|$)"]
+
+  - id: proxy-status-reports-an-error-type
+    title: A generated error names the kind of error in the error parameter
+    level: may
+    refs: [RFC9209#2.1.1, RFC9209#2.3]
+    requires: [proxy-status-is-present-on-errors]
+    responses:
+      dropped:
+        disconnect: true
+    steps:
+      - expect:
+          headers: ['Proxy-Status: ~(?i);[ \t]*error[ \t]*=[ \t]*[a-z][a-z0-9_]*']
+
+  - id: proxy-status-reports-received-status
+    title: An error status relayed from the origin is reported with received-status
+    level: may
+    refs: [RFC9209#2.1.4]
+    responses:
+      unwell:
+        status: 503
+        headers: ["Cache-Control: no-store"]
+        body: the origin is unwell
+    steps:
+      - expect:
+          status: 503
+          headers: ['Proxy-Status: ~(?i);[ \t]*received-status[ \t]*=[ \t]*503']
+
+  - id: proxy-status-preserves-upstream-members
+    title: A Proxy-Status member already on the response is kept, ahead of any the proxy adds
+    level: should
+    refs: [RFC9209#2]
+    responses:
+      relayed:
+        headers:
+          - "Cache-Control: no-store"
+          - "Proxy-Status: UpstreamProxy; received-status=200"
+        body: relayed by an earlier proxy
+    steps:
+      - expect:
+          status: 200
+          headers: ['Proxy-Status: ~^UpstreamProxy[ \t]*;[ \t]*received-status=200']

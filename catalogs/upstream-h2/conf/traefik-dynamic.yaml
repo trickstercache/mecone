@@ -1,0 +1,17 @@
+# Traefik dynamic configuration: one router matching every path, forwarding to the Mecone origin.
+
+http:
+  routers:
+    mecone:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - web
+      service: origin
+
+  services:
+    origin:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          # HTTP/2 without TLS to the origin, in place of the default HTTP/1.1
+          - url: "h2c://${ORIGIN_HOST}:${ORIGIN_PORT}"

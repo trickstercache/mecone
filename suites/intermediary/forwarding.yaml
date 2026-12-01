@@ -166,3 +166,515 @@ tests:
       - expect:
           status: 200
           headers: ["Via: ~1\\.1[ \\t]+\\S"]
+
+  - id: forwarding-relays-unrecognized-request-fields
+    title: A request field the proxy does not recognize is forwarded
+    level: must
+    refs: [RFC9110#5.1]
+    steps:
+      - headers: ["X-Mecone-Unknown: request-value"]
+        expect:
+          forwarded: true
+          forwarded_headers: ["X-Mecone-Unknown: request-value"]
+
+  - id: forwarding-relays-unrecognized-response-fields
+    title: A response field the proxy does not recognize is forwarded
+    level: must
+    refs: [RFC9110#5.1]
+    responses:
+      extended:
+        headers: ["X-Mecone-Unknown: response-value"]
+        body: an unrecognized field
+    steps:
+      - expect:
+          status: 200
+          headers: ["X-Mecone-Unknown: response-value"]
+
+  - id: forwarding-keeps-repeated-response-field-order
+    title: Repeated response field lines reach the client in the order the origin sent them
+    level: must
+    refs: [RFC9110#5.3]
+    responses:
+      ordered:
+        headers:
+          - "X-Mecone-Order: first"
+          - "X-Mecone-Order: second"
+        body: ordered lines
+    steps:
+      - expect:
+          status: 200
+          headers: ["X-Mecone-Order: first, second"]
+
+  - id: forwarding-drops-response-connection-options
+    title: A response field the origin names in Connection is not forwarded to the client
+    level: must
+    refs: [RFC9110#7.6.1]
+    protocols: [h1]
+    responses:
+      hop-scoped:
+        headers:
+          - "Connection: X-Mecone-Hop"
+          - "X-Mecone-Hop: 1"
+        body: one field is for this hop only
+    steps:
+      - expect:
+          status: 200
+          headers_absent: [X-Mecone-Hop]
+
+  - id: forwarding-connection-options-are-case-insensitive
+    title: A field named in Connection is dropped whatever case the name is written in
+    level: must
+    refs: [RFC9110#7.6.1]
+    protocols: [h1]
+    steps:
+      - headers:
+          - "Connection: x-mecone-hop"
+          - "X-Mecone-Hop: 1"
+        expect:
+          forwarded: true
+          forwarded_headers_absent: [X-Mecone-Hop]
+
+  - id: forwarding-drops-every-listed-connection-option
+    title: Every field named in Connection is dropped, not only the first
+    level: must
+    refs: [RFC9110#7.6.1]
+    protocols: [h1]
+    steps:
+      - headers:
+          - "Connection: X-Mecone-Hop-A, X-Mecone-Hop-B"
+          - "X-Mecone-Hop-A: 1"
+          - "X-Mecone-Hop-B: 2"
+        expect:
+          forwarded: true
+          forwarded_headers_absent: [X-Mecone-Hop-A, X-Mecone-Hop-B]
+
+  - id: forwarding-drops-te
+    title: The client's TE field is not forwarded
+    level: must
+    refs: [RFC9110#7.6.1, RFC9110#10.1.4]
+    protocols: [h1]
+    steps:
+      # a proxy may send a TE of its own; what must not arrive is the coding this client named
+      - headers:
+          - "Connection: TE"
+          - "TE: mecone-coding"
+        expect:
+          forwarded: true
+          forwarded_headers: ["TE: !~mecone-coding"]
+
+  - id: forwarding-drops-unlisted-keep-alive
+    title: Keep-Alive is removed even when Connection does not name it
+    level: should
+    refs: [RFC9110#7.6.1]
+    protocols: [h1]
+    steps:
+      - headers: ["Keep-Alive: timeout=5"]
+        expect:
+          forwarded: true
+          forwarded_headers_absent: [Keep-Alive]
+
+  - id: forwarding-upgrade-it-does-not-perform
+    title: An Upgrade the proxy does not act on is not passed to the origin
+    level: info
+    refs: [RFC9110#7.6.1, RFC9110#7.8]
+    protocols: [h1]
+    steps:
+      - headers:
+          - "Connection: Upgrade"
+          - "Upgrade: mecone-proto/1"
+        expect:
+          forwarded: true
+          forwarded_headers_absent: [Upgrade]
+
+  - id: forwarding-appends-to-existing-via
+    title: The proxy's Via entry follows the entries the request already carried
+    level: must
+    refs: [RFC9110#7.6.3]
+    requires: [forwarding-adds-via]
+    steps:
+      - headers: ["Via: 1.0 upstream-hop"]
+        expect:
+          forwarded: true
+          forwarded_headers: ['Via: ~^1\.0 upstream-hop[ \t]*,[ \t]*\S']
+
+  - id: forwarding-appends-to-existing-response-via
+    title: The proxy's Via entry follows the entries the response already carried
+    level: must
+    refs: [RFC9110#7.6.3]
+    requires: [forwarding-adds-via-to-responses]
+    responses:
+      relayed:
+        headers: ["Via: 1.0 origin-hop"]
+        body: already relayed once
+    steps:
+      - expect:
+          status: 200
+          headers: ['Via: ~^1\.0 origin-hop[ \t]*,[ \t]*\S']
+
+  - id: forwarding-via-names-http-2
+    title: The Via the proxy adds names HTTP/2 when that is what it received the request over
+    level: must
+    refs: [RFC9110#7.6.3]
+    protocols: [h2, h2c]
+    requires: [forwarding-adds-via]
+    steps:
+      - expect:
+          forwarded: true
+          forwarded_headers: ['Via: ~^(HTTP/)?2(\.0)?[ \t]+\S']
+
+  - id: forwarding-max-forwards-zero-stops-trace
+    title: A TRACE request with Max-Forwards 0 is not forwarded
+    level: must
+    refs: [RFC9110#7.6.2]
+    steps:
+      - method: TRACE
+        headers: ["Max-Forwards: 0"]
+        expect: {forwarded: false}
+
+  - id: forwarding-max-forwards-on-get
+    title: Max-Forwards on a GET request reaches the origin unchanged
+    level: info
+    refs: [RFC9110#7.6.2]
+    steps:
+      - headers: ["Max-Forwards: 5"]
+        expect:
+          forwarded: true
+          forwarded_headers: ["Max-Forwards: 5"]
+
+  - id: forwarding-relays-repeated-early-hints
+    title: Every 103 Early Hints response from the origin is relayed, in order
+    level: must
+    refs: [RFC9110#15.2, RFC8297#2]
+    responses:
+      hinted-twice:
+        interim:
+          - status: 103
+            headers: ["Link: </style.css>; rel=preload; as=style"]
+          - status: 103
+            headers: ["Link: </script.js>; rel=preload; as=script"]
+        body: final response
+    steps:
+      - expect:
+          interim: [103, 103]
+          status: 200
+          body: final response
+
+  - id: forwarding-content-with-trailers-is-complete
+    title: A response that ends with trailer fields is delivered with its content intact
+    level: must
+    refs: [RFC9110#6.5.1, RFC9112#7.1.2]
+    responses:
+      trailed:
+        trailers: ["Mecone-Checksum: abc123"]
+        body: body with trailers
+    steps:
+      # the client does not ask for trailers, so the proxy may discard them; the content it may not
+      - expect:
+          status: 200
+          body: body with trailers
+
+  - id: forwarding-keeps-trailers-out-of-headers
+    title: A trailer field from the origin is not turned into a header field
+    level: must
+    refs: [RFC9110#6.5.1]
+    requires: [forwarding-content-with-trailers-is-complete]
+    responses:
+      trailed:
+        trailers: ["Mecone-Checksum: abc123"]
+        body: body with trailers
+    steps:
+      - headers: ["TE: trailers"]
+        expect:
+          status: 200
+          body: body with trailers
+          headers_absent: [Mecone-Checksum]
+
+  - id: forwarding-keeps-early-data
+    title: An Early-Data field on a request is not removed
+    level: must
+    refs: [RFC8470#5.1]
+    steps:
+      - headers: ["Early-Data: 1"]
+        expect:
+          forwarded: true
+          forwarded_headers: ["Early-Data: 1"]
+
+  - id: forwarding-keeps-authorization
+    title: Authorization reaches the origin unmodified
+    level: must
+    refs: [RFC9110#11.6.2]
+    steps:
+      - headers: ['Authorization: Mecone token="a, b", realm=test']
+        expect:
+          forwarded: true
+          forwarded_headers: ['Authorization: Mecone token="a, b", realm=test']
+
+  - id: forwarding-keeps-www-authenticate
+    title: WWW-Authenticate challenges reach the client unmodified
+    level: must
+    refs: [RFC9110#11.6.1]
+    responses:
+      challenged:
+        status: 401
+        headers:
+          - 'WWW-Authenticate: Mecone realm="a, b", scope=test'
+          - 'WWW-Authenticate: Basic realm="mecone"'
+        body: authenticate first
+    steps:
+      - expect:
+          status: 401
+          headers: ['WWW-Authenticate: Mecone realm="a, b", scope=test, Basic realm="mecone"']
+
+  - id: forwarding-keeps-authentication-info
+    title: Authentication-Info reaches the client unmodified
+    level: must
+    refs: [RFC9110#11.6.3]
+    responses:
+      authenticated:
+        headers: ['Authentication-Info: nextnonce="abc123", qop=auth']
+        body: authenticated
+    steps:
+      - expect:
+          status: 200
+          headers: ['Authentication-Info: nextnonce="abc123", qop=auth']
+
+  - id: forwarding-keeps-allow
+    title: Allow reaches the client unmodified, methods the proxy does not know included
+    level: must
+    refs: [RFC9110#10.2.1]
+    responses:
+      refused:
+        status: 405
+        headers: ["Allow: GET, MECONE-VERB"]
+        body: method not allowed
+    steps:
+      - method: POST
+        expect:
+          status: 405
+          headers: ["Allow: GET, MECONE-VERB"]
+
+  - id: forwarding-keeps-validators
+    title: ETag and Last-Modified reach the client unmodified
+    level: should
+    refs: [RFC9110#7.7]
+    responses:
+      validated:
+        headers:
+          - "Cache-Control: no-store"
+          - 'ETag: "mecone-v1"'
+          - "Last-Modified: Tue, 15 Nov 1994 12:45:26 GMT"
+        body: a validated representation
+    steps:
+      - expect:
+          status: 200
+          headers:
+            - 'ETag: "mecone-v1"'
+            - "Last-Modified: Tue, 15 Nov 1994 12:45:26 GMT"
+
+  - id: forwarding-keeps-representation-metadata
+    title: Content-Type, Content-Language and Content-Location reach the client unmodified
+    level: should
+    refs: [RFC9110#7.7]
+    responses:
+      described:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Type: application/vnd.mecone+json; charset=utf-8"
+          - "Content-Language: en-GB"
+          - "Content-Location: /elsewhere"
+        body: '{"described": true}'
+    steps:
+      - expect:
+          status: 200
+          body: '{"described": true}'
+          headers:
+            - "Content-Type: application/vnd.mecone+json; charset=utf-8"
+            - "Content-Language: en-GB"
+            - "Content-Location: /elsewhere"
+
+  - id: forwarding-keeps-location
+    title: Location reaches the client unmodified, whether relative or naming another host
+    level: should
+    refs: [RFC9110#7.7, RFC9110#10.2.2]
+    responses:
+      relative:
+        status: 302
+        headers: ["Location: /elsewhere?x=1"]
+      foreign:
+        status: 302
+        headers: ["Location: http://other.invalid/x?y=2"]
+    steps:
+      - respond_with: relative
+        expect:
+          status: 302
+          headers: ["Location: /elsewhere?x=1"]
+      - respond_with: foreign
+        expect:
+          status: 302
+          headers: ["Location: http://other.invalid/x?y=2"]
+
+  - id: forwarding-keeps-origin-date
+    title: The Date the origin sent reaches the client unmodified
+    level: should
+    refs: [RFC9110#7.7, RFC9110#6.6.1]
+    responses:
+      dated:
+        headers:
+          - "Cache-Control: no-store"
+          - "Date: Tue, 15 Nov 1994 08:12:31 GMT"
+        body: generated long ago
+    steps:
+      - expect:
+          status: 200
+          headers: ["Date: Tue, 15 Nov 1994 08:12:31 GMT"]
+
+  - id: forwarding-keeps-set-cookie
+    title: A Set-Cookie field reaches the client unmodified
+    level: should
+    refs: [RFC9110#7.7, RFC9110#5.3]
+    responses:
+      cookied:
+        headers:
+          - "Cache-Control: no-store"
+          - "Set-Cookie: mecone=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT; Path=/"
+        body: have a cookie
+    steps:
+      - expect:
+          status: 200
+          headers: ["Set-Cookie: mecone=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT; Path=/"]
+
+  - id: forwarding-keeps-request-context-fields
+    title: User-Agent, Referer, Accept-Language and Cookie reach the origin unmodified
+    level: should
+    refs: [RFC9110#7.7]
+    steps:
+      - headers:
+          - "User-Agent: mecone-test/1.0 (conformance)"
+          - "Referer: http://referrer.invalid/page?q=1"
+          - "Accept-Language: en-GB, fr;q=0.5"
+          - "Cookie: a=1; b=2"
+        expect:
+          forwarded: true
+          forwarded_headers:
+            - "User-Agent: mecone-test/1.0 (conformance)"
+            - "Referer: http://referrer.invalid/page?q=1"
+            - "Accept-Language: en-GB, fr;q=0.5"
+            - "Cookie: a=1; b=2"
+
+  - id: forwarding-no-transform-content-is-untouched
+    title: Content marked no-transform is not compressed on the way through
+    level: must
+    refs: [RFC9110#7.7, RFC9111#5.2.2.6]
+    responses:
+      untouchable:
+        headers:
+          - "Cache-Control: no-transform, no-store"
+          - "Content-Type: text/html; charset=utf-8"
+        body_size: 4096
+    steps:
+      - headers: ["Accept-Encoding: gzip"]
+        expect:
+          status: 200
+          headers_absent: [Content-Encoding]
+
+  - id: forwarding-identity-only-clients-get-identity
+    title: A client that accepts only identity is not sent encoded content
+    level: should
+    refs: [RFC9110#12.5.3]
+    responses:
+      compressible:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Type: text/html; charset=utf-8"
+        body_size: 4096
+    steps:
+      - headers: ["Accept-Encoding: identity"]
+        expect:
+          status: 200
+          headers_absent: [Content-Encoding]
+
+  - id: forwarding-compresses-on-request
+    title: The proxy compresses compressible content itself when the client accepts gzip
+    level: info
+    refs: [RFC9110#7.7, RFC9110#8.4]
+    responses:
+      compressible:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Type: text/html; charset=utf-8"
+        body_size: 4096
+    steps:
+      - headers: ["Accept-Encoding: gzip"]
+        expect:
+          status: 200
+          headers: [Content-Encoding]
+
+  - id: forwarding-keeps-forwarded-elements
+    title: A Forwarded element the request already carried stays first
+    level: info
+    refs: [RFC7239#4]
+    steps:
+      - headers: ["Forwarded: for=192.0.2.43;proto=http"]
+        expect:
+          forwarded: true
+          forwarded_headers: ['Forwarded: ~^for=192\.0\.2\.43;proto=http']
+
+  - id: forwarding-keeps-priority
+    title: The Priority field on a request reaches the origin
+    level: info
+    refs: [RFC9218#5]
+    steps:
+      - headers: ["Priority: u=1, i"]
+        expect:
+          forwarded: true
+          forwarded_headers: ["Priority: u=1, i"]
+
+  - id: forwarding-set-cookie-lines-are-not-combined
+    title: Separate Set-Cookie lines from the origin stay separate
+    level: must
+    refs: [RFC9110#5.3]
+    responses:
+      cookied:
+        headers:
+          - "Cache-Control: no-store"
+          - "Set-Cookie: first=1; Path=/"
+          - "Set-Cookie: second=2; Path=/"
+        body: two cookies
+    steps:
+      # joined with a comma, the two would read as one cookie with a strange value
+      - expect:
+          status: 200
+          header_lines: {Set-Cookie: 2}
+          headers: ["Set-Cookie: first=1; Path=/, second=2; Path=/"]
+
+  - id: forwarding-keeps-repeated-request-lines-separate
+    title: A request field sent on two lines reaches the origin on two lines
+    level: info
+    refs: [RFC9110#5.3]
+    steps:
+      - headers:
+          - "X-Mecone-List: first"
+          - "X-Mecone-List: second"
+        expect:
+          forwarded: true
+          forwarded_header_lines: {X-Mecone-List: 2}
+
+  - id: forwarding-upstream-request-version
+    title: The proxy speaks HTTP/1.1 or later to the origin
+    level: info
+    refs: [RFC9112#2.3]
+    steps:
+      - expect:
+          forwarded: true
+          forwarded_version: '~^HTTP/(1\.1|2\.0)$'
+
+  - id: forwarding-via-names-http-3
+    title: The Via the proxy adds names HTTP/3 when that is what it received the request over
+    level: must
+    refs: [RFC9110#7.6.3]
+    protocols: [h3]
+    requires: [forwarding-adds-via]
+    steps:
+      - expect:
+          forwarded: true
+          forwarded_headers: ['Via: ~^(HTTP/)?3(\.0)?[ \t]+\S']

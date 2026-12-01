@@ -1,0 +1,180 @@
+group: http10
+title: HTTP/1.0 clients
+description: What a proxy owes a client that speaks HTTP/1.0.
+refs: [RFC9112#9.3]
+protocols: [h1]
+tests:
+  - id: http10-request-is-served
+    title: A request in HTTP/1.0 is served
+    level: may
+    refs: [RFC1945#5, RFC9110#2.5]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: served to an HTTP/1.0 client
+    steps:
+      # a proxy may decline HTTP/1.0 altogether; what follows in this group applies to one that does not
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: served to an HTTP/1.0 client
+
+  - id: http10-request-without-host-is-served
+    title: An HTTP/1.0 request with no Host field is served
+    level: should
+    refs: [RFC1945#5.1, RFC9112#3.2]
+    requires: [http10-request-is-served]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: served without a host
+    steps:
+      # only an HTTP/1.1 request is required to carry Host
+      - raw: "GET ${test_path} HTTP/1.0\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: served without a host
+
+  - id: http10-client-is-not-sent-chunked-content
+    title: A response to an HTTP/1.0 request carries no Transfer-Encoding
+    level: must
+    refs: [RFC9112#6.1]
+    requires: [http10-request-is-served]
+    responses:
+      pieces:
+        headers: ["Cache-Control: no-store"]
+        body_size: 5000
+        chunk_size: 1000
+    steps:
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          headers_absent: [Transfer-Encoding]
+          body_of: pieces
+
+  - id: http10-stored-response-is-not-sent-chunked
+    title: A stored response is served to an HTTP/1.0 client with no Transfer-Encoding
+    level: must
+    refs: [RFC9112#6.1]
+    requires: [http10-request-is-served]
+    responses:
+      pieces:
+        headers: ["Cache-Control: max-age=3600"]
+        body_size: 5000
+        chunk_size: 1000
+    steps:
+      - arrange: true
+        expect: {status: 200}
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          headers_absent: [Transfer-Encoding]
+          body_of: pieces
+
+  - id: http10-client-is-not-sent-interim-responses
+    title: A 1xx response from the origin is not relayed to an HTTP/1.0 client
+    level: must
+    refs: [RFC9110#15.2]
+    requires: [http10-request-is-served]
+    responses:
+      hinted:
+        headers: ["Cache-Control: no-store"]
+        interim:
+          - status: 103
+            headers: ["Link: </style.css>; rel=preload; as=style"]
+        body: after the hint
+    steps:
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: after the hint
+          no_interim: true
+
+  - id: http10-connection-closes-after-the-response
+    title: The connection to an HTTP/1.0 client is closed once it has its response
+    level: must
+    refs: [RFC9112#9.3]
+    requires: [http10-request-is-served]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: the only response on this connection
+    steps:
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          body: the only response on this connection
+          connection_close: true
+
+  - id: http10-keep-alive-is-honored
+    title: An HTTP/1.0 client that asks to keep its connection is allowed to
+    level: info
+    refs: [RFC9112#9.3, RFC9112#appendix-C.2.2]
+    requires: [http10-request-is-served]
+    responses:
+      plain:
+        headers: ["Cache-Control: no-store"]
+        body: more may follow
+    steps:
+      # a server may honor this; a proxy in the strict sense may not, which a gateway is not
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nConnection: keep-alive\r\n\r\n"
+        expect:
+          status: 200
+          connection_close: false
+
+  - id: http10-expect-continue-is-ignored
+    title: A 100-continue expectation in an HTTP/1.0 request is ignored
+    level: must
+    refs: [RFC9110#10.1.1, RFC9110#15.2]
+    requires: [http10-request-is-served]
+    steps:
+      - raw: "POST ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello"
+        expect:
+          status: 200
+          no_interim: true
+          forwarded_body: hello
+
+  - id: http10-request-is-forwarded-in-the-proxys-own-version
+    title: An HTTP/1.0 request is forwarded in the proxy's own HTTP version, not the client's
+    level: must
+    refs: [RFC9112#2.3]
+    requires: [http10-request-is-served]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          status: 200
+          forwarded_version: '~^HTTP/(1\.1|2\.0)$'
+
+  - id: http10-via-names-the-received-version
+    title: Via says the request was received in HTTP/1.0
+    level: must
+    refs: [RFC9110#7.6.3]
+    requires: [http10-request-is-served, forwarding-adds-via]
+    steps:
+      - raw: "GET ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\n\r\n"
+        expect:
+          forwarded: true
+          forwarded_headers: ['Via: ~(?i)(^|,[ \t]*)(HTTP/)?1\.0[ \t]']
+
+  - id: http10-transfer-encoding-is-faulty-framing
+    title: An HTTP/1.0 request that carries Transfer-Encoding has its connection closed afterwards
+    level: must
+    refs: [RFC9112#6.1]
+    requires: [http10-request-is-served]
+    steps:
+      # whether the proxy refuses the request or reads it, the connection cannot be trusted after
+      - raw: "POST ${test_path} HTTP/1.0\r\nHost: ${host}\r\nMecone-Step: ${step}\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        expect:
+          may_fail: true
+          connection_close: true
+
+  - id: http10-simple-request-is-not-served
+    title: A request with no HTTP version, as HTTP/0.9 wrote them, is refused
+    level: info
+    refs: [RFC9112#appendix-C.1]
+    steps:
+      - raw: "GET ${test_path}\r\n\r\n"
+        expect:
+          may_fail: true
+          status: [400, 426, 505]
+          forwarded: false

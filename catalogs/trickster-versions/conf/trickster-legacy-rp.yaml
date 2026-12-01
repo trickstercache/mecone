@@ -1,0 +1,16 @@
+# Trickster 2.0.0 through 2.0.4 as an HTTP reverse proxy in front of the Mecone origin.
+# These releases configure their listener under "frontend"; 2.0.5 and later use "listeners",
+# which is what trickster-rp.yaml is written in.
+
+frontend:
+  listen_port: ${LISTEN_PORT}
+
+backends:
+  default:
+    origin_url: ${ORIGIN_URL}
+    provider: reverseproxy
+    is_default: true
+
+logging:
+  # no log_file means logs go to stdout
+  log_level: info

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/trickstercache/mecone/pkg/proto"
 	"github.com/trickstercache/mecone/pkg/testdef"
 )
 
@@ -127,6 +128,7 @@ func TestLoadErrors(t *testing.T) {
 		"bad group id":      {suitePath: suiteYAML, "demo/Bad.yaml": group("Bad", plain)},
 		"no group title":    {suitePath: suiteYAML, groupPath: "group: g\ntests: []\n"},
 		"bad group ref":     {suitePath: suiteYAML, groupPath: "group: g\ntitle: G\nrefs: [nope]\ntests: []\n"},
+		"bad group proto":   {suitePath: suiteYAML, groupPath: "group: g\ntitle: G\nrefs: [RFC9110]\nprotocols: [h9]\ntests: []\n"},
 		"invalid test":      {suitePath: suiteYAML, groupPath: group(groupID, "  - id: x\n    title: T\n    steps: [{}]\n")},
 		"null test":         {suitePath: suiteYAML, groupPath: group(groupID, "  - null\n")},
 		"no refs":           {suitePath: suiteYAML, groupPath: "group: g\ntitle: G\ntests:\n" + plain},
@@ -180,6 +182,44 @@ func TestSelectErrors(t *testing.T) {
 	} {
 		if _, err := c.Select(f); err == nil || blank(err.Error()) {
 			t.Errorf("Select(%+v) succeeded", f)
+		}
+	}
+}
+
+func TestGroupProtocolsAreInherited(t *testing.T) {
+	const inheriting = "group: basics\ntitle: G\nrefs: [RFC9110]\nprotocols: [h1]\ntests:\n" +
+		"  - {id: basics-one, title: T, level: must, steps: [{}]}\n" +
+		"  - {id: basics-two, title: T, level: must, protocols: [h2], steps: [{}]}\n"
+	c, err := Load(mapFS(map[string]string{suitePath: suiteYAML, basicsPath: inheriting}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, _ := c.Test(testOne)
+	two, _ := c.Test(testTwo)
+	if !slices.Equal(one.Protocols, []proto.Proto{proto.H1}) || !slices.Equal(two.Protocols, []proto.Proto{proto.H2}) {
+		t.Errorf("protocols = %v and %v", one.Protocols, two.Protocols)
+	}
+}
+
+func TestDraftsAreNeverScored(t *testing.T) {
+	const draft = "draft-ietf-example-thing-03#2"
+	group := func(groupRefs, level, testRefs string) string {
+		return "group: basics\ntitle: G\nrefs: [" + groupRefs + "]\ntests:\n" +
+			"  - {id: basics-one, title: T, level: " + level + testRefs + ", steps: [{}]}\n"
+	}
+	for name, tc := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"an observation citing a draft":       {group("RFC9110", "info", ", refs: ["+draft+"]"), true},
+		"an observation inheriting a draft":   {group(draft, "info", ""), true},
+		"a requirement citing a draft":        {group("RFC9110", "must", ", refs: [RFC9111, "+draft+"]"), false},
+		"an optional test inheriting a draft": {group(draft, "may", ""), false},
+		"a requirement citing only an RFC":    {group(draft, "must", ", refs: [RFC9111]"), true},
+	} {
+		_, err := Load(mapFS(map[string]string{suitePath: suiteYAML, basicsPath: tc.body}))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

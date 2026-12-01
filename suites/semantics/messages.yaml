@@ -83,3 +83,324 @@ tests:
           status: 200
           body: h2 content before trailers
           trailers: ["Mecone-Checksum: h2-complete"]
+
+  - id: messages-304-has-no-content
+    title: A 304 response has no message content
+    level: must
+    refs: [RFC9110#15.4.5, RFC9112#6.3]
+    responses:
+      tagged:
+        headers:
+          - "Cache-Control: no-store"
+          - 'ETag: "t1"'
+        body: not sent with a 304
+    steps:
+      # a proxy may answer the condition itself from the whole response, which is a 200 with
+      # content; what is being checked is that a 304, when there is one, has none
+      - headers: ['If-None-Match: "t1"']
+        expect:
+          any_of:
+            - status: 304
+              body: ""
+            - status: 200
+              body: not sent with a 304
+
+  - id: messages-204-has-no-content-length
+    title: A 204 response carries no Content-Length
+    level: must
+    refs: [RFC9110#8.6]
+    responses:
+      empty:
+        status: 204
+    steps:
+      - expect:
+          status: 204
+          headers_absent: [Content-Length]
+
+  - id: messages-responses-carry-date
+    title: A forwarded response carries a Date in the standard format
+    level: must
+    refs: [RFC9110#6.6.1, RFC9110#5.6.7]
+    responses:
+      dated:
+        headers: ["Cache-Control: no-store"]
+        body: dated by the origin
+    steps:
+      - expect:
+          status: 200
+          headers: ['Date: ~^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$']
+
+  - id: messages-unknown-2xx-is-forwarded
+    title: An unrecognized 2xx status code is forwarded with its code and content
+    level: must
+    refs: [RFC9110#15.1]
+    responses:
+      extension:
+        status: 299
+        headers: ["Cache-Control: no-store"]
+        body: an extension success
+    steps:
+      - expect:
+          status: 299
+          body: an extension success
+          forwarded: true
+
+  - id: messages-unknown-4xx-is-forwarded
+    title: An unrecognized 4xx status code is forwarded with its code and content
+    level: must
+    refs: [RFC9110#15.1]
+    responses:
+      extension:
+        status: 499
+        headers: ["Cache-Control: no-store"]
+        body: an extension client error
+    steps:
+      - expect:
+          status: 499
+          body: an extension client error
+          forwarded: true
+
+  - id: messages-205-is-forwarded
+    title: A 205 response is forwarded as 205, with no content
+    level: must
+    refs: [RFC9110#15.3.6]
+    responses:
+      reset:
+        status: 205
+    steps:
+      - method: POST
+        body: a form
+        expect:
+          status: 205
+          body: ""
+
+  - id: messages-head-keeps-content-length
+    title: A response to HEAD still carries the Content-Length the origin declared
+    level: info
+    refs: [RFC9110#9.3.2, RFC9110#8.6]
+    responses:
+      measured:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Length: 24"
+        body: twenty-four bytes long!!
+    steps:
+      - method: HEAD
+        expect:
+          status: 200
+          headers: ["Content-Length: 24"]
+
+  - id: messages-unknown-method-is-forwarded
+    title: A request with a method the proxy does not know is forwarded with that method
+    level: info
+    refs: [RFC9110#9.1]
+    steps:
+      - method: MECONE
+        expect:
+          forwarded: true
+          forwarded_method: MECONE
+
+  - id: messages-h2-omits-connection-specific-fields
+    title: Connection-specific fields from the origin do not appear in an HTTP/2 response
+    level: must
+    refs: [RFC9113#8.2.2]
+    protocols: [h2, h2c]
+    responses:
+      hop-laden:
+        headers:
+          - "Cache-Control: no-store"
+          - "Connection: X-Mecone-Hop"
+          - "X-Mecone-Hop: 1"
+          - "Keep-Alive: timeout=5"
+          - "Proxy-Connection: keep-alive"
+        body: fields for one hop only
+    steps:
+      - expect:
+          status: 200
+          headers_absent: [Connection, Keep-Alive, Proxy-Connection, X-Mecone-Hop]
+
+  - id: messages-h2-cookie-crumbs-are-rejoined
+    title: A Cookie split across HTTP/2 field lines reaches the origin as one value
+    level: must
+    refs: [RFC9113#8.2.3]
+    protocols: [h2, h2c]
+    steps:
+      - headers: ["Cookie: a=1; b=2; c=3"]
+        expect:
+          forwarded: true
+          forwarded_headers: ["Cookie: a=1; b=2; c=3"]
+
+  - id: messages-204-has-no-transfer-encoding
+    title: A 204 response carries no Transfer-Encoding
+    level: must
+    refs: [RFC9112#6.1]
+    protocols: [h1]
+    responses:
+      empty:
+        status: 204
+    steps:
+      - expect:
+          status: 204
+          headers_absent: [Transfer-Encoding]
+
+  - id: messages-date-is-added-when-the-origin-sent-none
+    title: A response the origin sent without a Date is given one before it is forwarded
+    level: must
+    refs: [RFC9110#6.6.1]
+    responses:
+      undated:
+        headers: ["Cache-Control: no-store"]
+        body: undated by the origin
+        omit_date: true
+    steps:
+      - expect:
+          status: 200
+          body: undated by the origin
+          headers: ['Date: ~^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$']
+
+  - id: messages-head-carries-the-fields-of-get
+    title: A response to HEAD carries the header fields the same GET would
+    level: should
+    refs: [RFC9110#9.3.2]
+    responses:
+      described:
+        headers:
+          - "Cache-Control: no-store"
+          - "Content-Type: text/plain; charset=utf-8"
+          - 'ETag: "v1"'
+          - "Last-Modified: Tue, 15 Nov 1994 12:45:26 GMT"
+          - "X-Mecone-Field: kept"
+        body: described to HEAD, sent to GET
+    steps:
+      - arrange: true
+        expect: {status: 200, body: "described to HEAD, sent to GET"}
+      - method: HEAD
+        expect:
+          status: 200
+          same_as:
+            step: 1
+            headers: [Content-Type, ETag, Last-Modified, Cache-Control, X-Mecone-Field]
+
+  - id: messages-h1-connection-close-is-honored
+    title: A request that says close is answered with a response that says close
+    level: should
+    refs: [RFC9112#9.6]
+    protocols: [h1]
+    responses:
+      last:
+        headers: ["Cache-Control: no-store"]
+        body: the last response on this connection
+    steps:
+      - headers: ["Connection: close"]
+        expect:
+          status: 200
+          connection_close: true
+
+  - id: messages-h1-connections-persist
+    title: An HTTP/1.1 response leaves the connection open for the next request
+    level: should
+    refs: [RFC9112#9.3]
+    protocols: [h1]
+    responses:
+      ordinary:
+        headers: ["Cache-Control: no-store"]
+        body: more requests may follow
+    steps:
+      - expect:
+          status: 200
+          connection_close: false
+
+  - id: messages-large-request-field-is-forwarded-or-refused
+    title: A request field too large to process is refused with a 4xx, not a server error or a reset
+    level: must
+    refs: [RFC9110#5.4]
+    protocols: [h1]
+    steps:
+      - headers: ["X-Mecone-Wide: ${repeat:65536:a}end"]
+        expect:
+          any_of:
+            - {status: 200, forwarded_headers: ["X-Mecone-Wide: ~^a+end$"]}
+            - {status: [400, 413, 431]}
+
+  - id: messages-long-target-is-forwarded-or-refused
+    title: A request target too long to parse is refused with 414
+    level: must
+    refs: [RFC9112#3, RFC9110#15.5.15]
+    protocols: [h1]
+    steps:
+      - query: "q=${repeat:65536:a}"
+        expect:
+          any_of:
+            - {status: 200, forwarded: true}
+            - {status: 414}
+
+  - id: messages-8000-octet-request-line-is-supported
+    title: A request line just under 8000 octets is accepted
+    level: should
+    refs: [RFC9112#3]
+    protocols: [h1]
+    steps:
+      - query: "q=${repeat:7900:a}"
+        expect:
+          status: 200
+          forwarded: true
+
+  - id: messages-expect-100-continue-request-completes
+    title: A request sent with Expect 100-continue is forwarded with all of its content
+    level: must
+    refs: [RFC9110#10.1.1]
+    steps:
+      # the client here does not wait to be told to continue; what is checked is that the
+      # expectation does not cost the request its content or its answer
+      - method: PUT
+        headers:
+          - "Expect: 100-continue"
+          - "Content-Type: application/octet-stream"
+        body_size: 20000
+        expect:
+          status: 200
+          forwarded_body_intact: true
+
+  - id: messages-h3-content-is-complete
+    title: HTTP/3 response content is forwarded completely
+    level: must
+    refs: [RFC9114#4.1]
+    protocols: [h3]
+    responses:
+      content:
+        body: 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
+    steps:
+      - expect:
+          status: 200
+          http_version: HTTP/3.0
+          body: 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
+
+  - id: messages-h3-omits-connection-specific-fields
+    title: Connection-specific fields from the origin do not appear in an HTTP/3 response
+    level: must
+    refs: [RFC9114#4.2]
+    protocols: [h3]
+    responses:
+      hop-laden:
+        headers:
+          - "Cache-Control: no-store"
+          - "Connection: X-Mecone-Hop"
+          - "X-Mecone-Hop: 1"
+          - "Keep-Alive: timeout=5"
+          - "Proxy-Connection: keep-alive"
+        body: fields for one hop only
+    steps:
+      - expect:
+          status: 200
+          headers_absent: [Connection, Keep-Alive, Proxy-Connection, X-Mecone-Hop]
+
+  - id: messages-h3-cookie-crumbs-are-rejoined
+    title: A Cookie split across HTTP/3 field lines reaches the origin as one value
+    level: must
+    refs: [RFC9114#4.2.1]
+    protocols: [h3]
+    steps:
+      - headers: ["Cookie: a=1; b=2; c=3"]
+        expect:
+          forwarded: true
+          forwarded_headers: ["Cookie: a=1; b=2; c=3"]
